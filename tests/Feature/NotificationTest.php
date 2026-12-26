@@ -48,6 +48,16 @@ class NotificationTest extends TestCase
             ->assertJsonFragment(['title' => $title, 'body' => $body]);
     }
 
+    public function test_every_notification_text_has_an_arabic_translation(): void
+    {
+        $source = file_get_contents(app_path('Services/General/NotificationMessages.php'));
+        preg_match_all("/^\s*'(?:title|body)'\s*=>\s*'([^']+)'/m", $source, $texts);
+        $arabic = json_decode(file_get_contents(lang_path('ar.json')), true);
+
+        $this->assertNotEmpty($texts[1]);
+        $this->assertSame([], array_values(array_diff(array_unique($texts[1]), array_keys($arabic))));
+    }
+
     public static function walletMessages(): array
     {
         $arabic = ['اكتمل إيداع المحفظة', 'تمت إضافة مبلغ 50.00 إلى محفظتك.'];
