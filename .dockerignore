@@ -1,0 +1,36 @@
+# Git and CI
+.git
+.github
+.gitattributes
+.gitignore
+.gitlab-ci.yml
+sonar-project.properties
+
+# Secrets. Pass these in when the container starts.
+.env
+.env.*
+auth.json
+
+# Installed inside the images
+node_modules
+vendor
+
+# Uploads, logs, sessions, compiled views and storage/app/firebase.json.
+# The .gitignore files stay so the empty folders still exist in the image.
+storage/**
+!storage/**/.gitignore
+bootstrap/cache/*.php
+public/storage
+public/hot
+
+# Not needed to run the app
+tests
+docs
+*.md
+.idea
+.vscode
+.phpunit.cache
+.phpunit.result.cache
+Dockerfile.ci
+compose*.yaml
+ecosystem.yaml

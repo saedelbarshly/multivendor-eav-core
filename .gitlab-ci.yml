@@ -1,0 +1,61 @@
+stages:
+  - build
+  - test
+
+variables:
+  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:latest"
+  APP_ENV: testing
+  DB_CONNECTION: sqlite
+  DB_DATABASE: ":memory:"
+  CACHE_STORE: array
+  SESSION_DRIVER: array
+  QUEUE_CONNECTION: sync
+  MAIL_MAILER: array
+  TELESCOPE_ENABLED: "false"
+  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.composer"
+
+# Builds the image the tests run in. Needs a runner that allows Docker-in-Docker.
+# To rebuild it without changing Dockerfile.ci, run a pipeline by hand from the
+# GitLab page.
+build_ci_image:
+  stage: build
+  image: docker:cli
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build --pull -t "$CI_IMAGE" -f Dockerfile.ci .
+    - docker push "$CI_IMAGE"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master" && $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "master"
+      changes:
+        - Dockerfile.ci
+
+unit_tests:
+  stage: test
+  image: $CI_IMAGE
+
+  cache:
+    key:
+      files:
+        - composer.lock
+    paths:
+      - vendor/
+      - .composer/
+
+  before_script:
+    - composer install --prefer-dist --no-interaction --no-progress
+    - cp .env.example .env
+    - php artisan key:generate
+    - php artisan jwt:secret --force
+
+  script:
+    - php artisan config:clear
+    - php artisan test
+
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
+      when: on_success

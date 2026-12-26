@@ -1,0 +1,174 @@
+# Development stack. Needs Docker Compose 2.32 or newer.
+#   docker compose up -d --build
+#   docker compose exec workspace bash
+name: multivendor-eav-core
+
+x-php: &php
+  build: &php-build
+    context: .
+    dockerfile: .docker/development/php-fpm/Dockerfile
+    additional_contexts:
+      common-php: service:common-php
+    args:
+      UID: ${UID:-1000}
+      GID: ${GID:-1000}
+  image: multivendor-eav-core/php:dev
+  volumes: &php-volumes
+    - .:/var/www
+    - vendor:/var/www/vendor
+  environment: &php-env
+    # These replace the 127.0.0.1 values in .env inside the containers only
+    DB_CONNECTION: mysql
+    DB_HOST: mysql
+    DB_PORT: 3306
+    DB_DATABASE: laravel
+    DB_USERNAME: laravel
+    DB_PASSWORD: secret
+    DB_QUEUE_RETRY_AFTER: 180
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    REDIS_PASSWORD: "null"
+    # The socket server reads the "socket-channel" name without a prefix
+    REDIS_PREFIX: ""
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+services:
+  # Only builds the shared base image
+  common-php:
+    build:
+      context: .
+      dockerfile: .docker/common/php-fpm/Dockerfile
+    image: multivendor-eav-core/common-php
+    command: ["true"]
+    restart: "no"
+
+  app:
+    <<: *php
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # The first start installs the Composer packages
+      start_period: 10m
+      start_interval: 2s
+
+  nginx:
+    build:
+      context: .
+      dockerfile: .docker/development/nginx/Dockerfile
+    image: multivendor-eav-core/nginx:dev
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+    volumes:
+      - ./public:/var/www/public:ro
+      - ./storage/app/public:/var/www/storage/app/public:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  queue:
+    <<: *php
+    # queue:listen picks up code changes without a restart
+    command: php artisan queue:listen --queue=default,imports --tries=2 --timeout=120
+    environment:
+      <<: *php-env
+      XDEBUG_MODE: "off"
+    depends_on:
+      app:
+        condition: service_healthy
+
+  scheduler:
+    <<: *php
+    command: php artisan schedule:work
+    init: true
+    stop_signal: SIGTERM
+    environment:
+      <<: *php-env
+      XDEBUG_MODE: "off"
+    depends_on:
+      app:
+        condition: service_healthy
+
+  socket:
+    build:
+      context: .
+      dockerfile: .docker/common/socketio/Dockerfile
+    image: multivendor-eav-core/socket:dev
+    init: true
+    environment:
+      # These win over the values in .env
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: "null"
+      SSL_CERT_PATH: ""
+      SSL_KEY_PATH: ""
+      # JWT_SECRET is read from this file. On the first start app writes it after
+      # this container is created, so an environment variable would stay empty.
+      DOTENV_CONFIG_PATH: /var/www/.env
+    volumes:
+      - .:/var/www:ro
+    depends_on:
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  workspace:
+    build:
+      <<: *php-build
+      dockerfile: .docker/development/workspace/Dockerfile
+    image: multivendor-eav-core/workspace:dev
+    command: sleep infinity
+    init: true
+    environment: *php-env
+    volumes:
+      - .:/var/www
+      - vendor:/var/www/vendor
+      - node_modules:/var/www/node_modules
+    depends_on:
+      app:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: laravel
+      MYSQL_USER: laravel
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: secret
+    ports:
+      - "127.0.0.1:${FORWARD_DB_PORT:-33060}:3306"
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-psecret", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 2m
+      start_interval: 2s
+
+  redis:
+    image: redis:8-alpine
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+volumes:
+  vendor:
+  node_modules:
+  mysql:
+  redis:
