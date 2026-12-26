@@ -159,11 +159,11 @@ class ProductService
     }
 
     /**
-     * Deactivate offer
+     * Deactivate an offer of the product
      */
-    public function deactivateOffer($id): Offer
+    public function deactivateOffer(Product $product, $offerId): Offer
     {
-        $offer = Offer::findOrFail($id);
+        $offer = $product->offers()->findOrFail($offerId);
         $offer->update(['is_active' => false]);
         return $offer;
     }
@@ -192,7 +192,7 @@ class ProductService
     /**
      * Get model class from string
      */
-    protected function getModelClass(string $modelType): string
+    public function getModelClass(string $modelType): string
     {
         return $modelType === 'product' ? Product::class : Variant::class;
     }
