@@ -92,9 +92,9 @@ class ProductController extends BaseApiController
         }
     }
 
-    public function deactiveOffer($id): JsonResponse
+    public function deactiveOffer(Product $product, $offer): JsonResponse
     {
-        $offer = $this->productService->deactivateOffer($id);
+        $offer = $this->productService->deactivateOffer($product, $offer);
         return json(OfferResource::make($offer), trans('Offer de-activated successfully'));
     }
 

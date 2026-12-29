@@ -5,6 +5,7 @@ use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\AgentTokenMiddleware;
 use App\Http\Middleware\GzipMiddleware;
 use App\Http\Middleware\PermissionMiddleware;
+use App\Http\Middleware\ProductOwnerMiddleware;
 use App\Http\Middleware\RouteUserTypeMiddleware;
 use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\SetUserTypeMiddleware;
@@ -61,6 +62,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'gzip'                  => GzipMiddleware::class,
             'user_type'             => SetUserTypeMiddleware::class,
             'subscription'          => SubscriptionMiddleware::class,
+            'product_owner'         => ProductOwnerMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

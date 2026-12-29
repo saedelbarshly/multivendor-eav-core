@@ -9,12 +9,13 @@ use App\Http\Resources\Api\General\ContactResource;
 use App\Http\Requests\Api\General\Contact\ContactRequest;
 use App\Http\Resources\Api\General\SimpleContactResource;
 use App\Http\Requests\Api\General\Contact\ContactReplyRequest;
+use Illuminate\Database\Eloquent\Builder;
 
 class ContactController extends Controller
 {
     public function index(ContactFilter $filter)
     {
-        $contacts = Contact::filter($filter)->where('user_id', auth('api')->id())
+        $contacts = $this->ownContacts()->filter($filter)
             ->latest()
             ->paginate(15);
         SimpleContactResource::wrap('contacts');
@@ -23,7 +24,7 @@ class ContactController extends Controller
 
     public function show($id)
     {
-        $contacts = Contact::with('replies')->findOrFail($id);
+        $contacts = $this->ownContacts()->with('replies')->findOrFail($id);
         // $contacts->update(['read_at' => now()]);
         return json(ContactResource::make($contacts),trans('Retrieved successfully'),'success',200);
     }
@@ -36,9 +37,9 @@ class ContactController extends Controller
 
     public function reply(ContactReplyRequest $request)
     {
-        $contact = Contact::findOrFail($request->contact_id);
+        $contact = $this->ownContacts()->findOrFail($request->contact_id);
         try {
-            $reply = $contact->replies()->create($request->safe()->only('reply') + ['sender_id' => auth('api')->id()]);
+            $reply = $contact->replies()->create($request->safe()->only('reply') + ['user_id' => auth('api')->id()]);
             $contact->forceFill(['read_at' => now()])->saveQuietly();
             // if ($contact->user) {
             //     Notification::send($contact->user, new GeneralNotification(NotificationMessages::reply($reply)));
@@ -51,8 +52,13 @@ class ContactController extends Controller
 
     public function destroy($id)
     {
-        $contact = Contact::findOrFail($id);
+        $contact = $this->ownContacts()->findOrFail($id);
         $contact->delete();
         return json(null,trans('Deleted successfully'),'success',200);
+    }
+
+    private function ownContacts(): Builder
+    {
+        return Contact::where('user_id', auth('api')->id());
     }
 }

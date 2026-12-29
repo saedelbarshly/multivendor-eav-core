@@ -207,10 +207,18 @@ class BaseApiController extends Controller
         }
     }
 
+    /**
+     * The records that getWithoutPagination() may return.
+     */
+    protected function queryWithoutPagination()
+    {
+        return $this->model::query();
+    }
+
     public function getWithoutPagination()
     {
         try {
-            $query = $this->model::query();
+            $query = $this->queryWithoutPagination();
 
             if ($filters = request()->input('filters')) {
                 // Extract keyword from filters if present

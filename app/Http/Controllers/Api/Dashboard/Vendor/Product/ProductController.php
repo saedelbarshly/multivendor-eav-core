@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Log;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Services\Dashboard\Report\VendorProductService as ReportProductService;
 use App\Services\Dashboard\Product\ProductService;
+use App\Services\General\RateService;
 use App\Http\Resources\Api\Dashboard\Vendor\Product\InventoryMovementResource;
 use App\Http\Requests\Api\Dashboard\Vendor\Product\{PriceRequest, OfferRequest, ProductRequest, InventoryRequest};
 use App\Http\Resources\Api\Dashboard\Vendor\Product\{ProductResource, ProductDetailsResource, PriceResource, OfferResource, InventoryResource};
@@ -32,6 +33,11 @@ class ProductController extends BaseApiController
             ->paginate(request()->per_page ?? 10);
         ProductResource::wrap('products');
         return json(ProductResource::collection($products)->response()->getData(true), trans('success'), 200);
+    }
+
+    protected function queryWithoutPagination()
+    {
+        return Product::vendor();
     }
 
     public function syncRelation($model): void
@@ -85,9 +91,9 @@ class ProductController extends BaseApiController
         }
     }
 
-    public function deactiveOffer($id): JsonResponse
+    public function deactiveOffer(Product $product, $offer): JsonResponse
     {
-        $offer = $this->productService->deactivateOffer($id);
+        $offer = $this->productService->deactivateOffer($product, $offer);
         return json(OfferResource::make($offer), trans('Offer de-activated successfully'));
     }
 
@@ -137,6 +143,14 @@ class ProductController extends BaseApiController
         $inventoryMovements = $this->productService->getInventoryMovements($model, $id);
         InventoryMovementResource::wrap('inventory_movements');
         return json(InventoryMovementResource::collection($inventoryMovements)->response()->getData(true), trans('Retrieved successfully'));
+    }
+
+    /**
+     * Get the ratings of a specific product
+     */
+    public function rates(RateService $rateService, Product $product): JsonResponse
+    {
+        return json($rateService->showRates('product', $product->id), trans('Retrieved successfully'));
     }
 
     /**

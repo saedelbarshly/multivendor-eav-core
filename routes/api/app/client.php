@@ -77,10 +77,13 @@ Route::middleware(['set_locale', 'user_type', 'agent-token'])->group(function ()
         Route::delete('', 'clear');
     });
 
-    Route::post('contacts/reply', [ContactController::class, 'reply'])->name('contacts.reply');
-    Route::apiResource('contacts', ContactController::class);
+    // A guest may only send a contact. The other contact routes need a login.
+    Route::apiResource('contacts', ContactController::class)->only('store');
 
     Route::group(['middleware' => ['auth:api']], function () {
+        Route::post('contacts/reply', [ContactController::class, 'reply'])->name('contacts.reply');
+        Route::apiResource('contacts', ContactController::class)->except('store');
+
         Route::controller(ProfileController::class)->group(function () {
             Route::put('password/change', 'updatePassword')->name('profile.update.password');
             Route::prefix('profile')->group(function () {

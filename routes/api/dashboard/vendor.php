@@ -78,7 +78,7 @@ Route::middleware(['set_locale', 'user_type'])->group(function () {
             Route::get('features/{feature}/values', 'values');
         });
 
-        Route::middleware('subscription')->group(function () {
+        Route::middleware(['subscription', 'product_owner'])->group(function () {
             Route::controller(ProductController::class)->group(function () {
                 Route::patch('products/{product}/toggle-active', 'toggleActive')->name('products.toggle-active');
                 Route::patch('products/{product}/toggle-return', 'toggleReturn')->name('products.toggle-return');
