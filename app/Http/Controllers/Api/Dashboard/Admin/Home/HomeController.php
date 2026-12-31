@@ -234,7 +234,7 @@ class HomeController extends Controller
         $revenue = [];
 
         for ($i = 11; $i >= 0; $i--) {
-            $date = Carbon::now()->subMonths($i);
+            $date = Carbon::now()->subMonthsNoOverflow($i);
             $monthLabel = $date->format('M Y');
 
             // Count new subscriptions in this month
@@ -286,7 +286,7 @@ class HomeController extends Controller
 
         # Last 12 months
         for ($i = 11; $i >= 0; $i--) {
-            $date = Carbon::now()->subMonths($i);
+            $date = Carbon::now()->subMonthsNoOverflow($i);
             $labels[] = $date->format('M Y');
 
             $data[$label][] = $model::where('user_type', $type)->whereYear($dateColumn, $date->year)
@@ -714,7 +714,7 @@ class HomeController extends Controller
         // ✅ Last 12 Months Revenue
         for ($i = 11; $i >= 0; $i--) {
 
-            $month = Carbon::now()->subMonths($i);
+            $month = Carbon::now()->subMonthsNoOverflow($i);
 
             $labels[] = $month->format('M');
 

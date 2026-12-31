@@ -613,7 +613,7 @@ class ProductService
 
         # Last 12 months
         for ($i = 11; $i >= 0; $i--) {
-            $date = Carbon::now()->subMonths($i);
+            $date = Carbon::now()->subMonthsNoOverflow($i);
             $labels[] = $date->format('M Y');
 
             $data[$label][] = $model::whereYear($dateColumn, $date->year)

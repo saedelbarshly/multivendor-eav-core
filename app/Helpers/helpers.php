@@ -242,8 +242,8 @@ if (!function_exists('getPeriodRange')) {
                 $currentStart = now()->startOfMonth();
                 $currentEnd = now()->endOfMonth();
 
-                $prevStart = now()->subMonth()->startOfMonth();
-                $prevEnd = now()->subMonth()->endOfMonth();
+                $prevStart = now()->subMonthNoOverflow()->startOfMonth();
+                $prevEnd = now()->subMonthNoOverflow()->endOfMonth();
                 break;
         }
 

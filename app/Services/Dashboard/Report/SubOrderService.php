@@ -225,7 +225,7 @@ class SubOrderService
         // Last 6 months
         for ($i = 5; $i >= 0; $i--) {
 
-            $month = Carbon::now()->subMonths($i);
+            $month = Carbon::now()->subMonthsNoOverflow($i);
             $labels[] = $month->translatedFormat('M Y');
 
             foreach ($statuses as $groupName => $statusList) {
@@ -263,7 +263,7 @@ class SubOrderService
 
         # Last 12 months
         for ($i = 11; $i >= 0; $i--) {
-            $date = Carbon::now()->subMonths($i);
+            $date = Carbon::now()->subMonthsNoOverflow($i);
             $labels[] = $date->format('M Y');
 
             $data[$label][] = $model::when($userId, fn($q) => $q->where($userColumn, $userId))
