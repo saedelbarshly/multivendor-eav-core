@@ -53,7 +53,7 @@ Routes: `GET /api/dashboard/admin/driver-cash`, `GET /api/dashboard/admin/driver
 
 Found while working, to decide:
 
-- [ ] Pickup orders paid in cash. The client pays the vendor, and the vendor's wallet also gets the payout, so the vendor has the money twice. The payment is confirmed now, but nothing records the cash that the vendor holds.
+- [x] Pickup orders paid in cash. The client pays the vendor, so the wallet gets only the difference: the commission and the vat are taken, and a coupon discount is added. The balance can go below zero until the next deposit.
 - [ ] An admin cannot close an order. `processing` does not allow `in_warehouse`, and `delivered` does not allow `received`, so the route answers that the order cannot move. The cash part is ready for when it can.
 
 Tests: the full cash cycle, closing twice, the `max_debt` limit, a partial handover, a handover above the balance, and a driver who touches another driver's order.
@@ -72,8 +72,8 @@ Cancelling a cash order adds its total to the client's wallet, although the clie
 
 To decide:
 
-- [ ] The app has no route for returns. `ReturnController` for clients is written and its rules are tested, but nothing in `routes/api/app/client.php` leads to it.
-- [ ] `GET orders/{id}` in the client app shows the order of any client. It does not check the owner.
+- [ ] The app has no route for returns. `ReturnController` for clients is written and its rules are tested, but nothing in `routes/api/app/client.php` leads to it. Returns and exchanges stay as they are for now and are worked on later.
+- [x] A client sees, rates and deletes only their own orders, credits and searches.
 
 Tests: cancel an unpaid cash order (refund 0), cancel a wallet order in parts and then in full, return an item from a completed order, and a client who touches another client's order.
 
@@ -91,9 +91,8 @@ Every deferred order fails, because one check wants the credit to be `active` an
 
 To decide:
 
-- [ ] A credit closes as `paid` when nothing is left on it, and the vendor cannot add a second one for the same client. The client can then never buy on credit from that vendor again. This was so before.
-- [ ] `GET deferred-invoices/{id}/credits` in the client app shows the credits of any client. It does not check the owner.
-- [ ] The payment statistics count `paid`, `not_paid` and `failed`. A deferred order that is not repaid yet is `partially_paid` and appears in none of them.
+- [x] A repaid credit stays open until it expires. After that, and when nothing is owed, the vendor can add a new one.
+- [x] The payment statistics count `partially_paid`, and its paid part is in the monthly revenue.
 
 Tests: a deferred order from start to repayment, cancel one vendor out of two, and the vendor's amount with a commission and a coupon.
 
@@ -109,17 +108,15 @@ The cart is not cleared after an order, so a second tap creates a second order.
 - [x] Put the items back in the cart when the payment fails, unless the client started a new cart.
 - [x] Check again when a subscription payment is confirmed, because two requests can both create a payment.
 
-To decide:
-
-- [ ] Different clients can buy more than the stock. The available quantity is checked without a lock: ten clients who ordered at the same moment from a stock of three all got their order.
+- [x] Different clients could buy more than the stock at the same moment. The products are locked before the quantity is checked.
 
 Tests: send the same order twice, and subscribe twice.
 
 ## 7. Distance
 
-The shipping price uses the `distance` that the app sends, so a client can lower it. The server does not calculate it today. A `distance()` helper exists in `app/Helpers/helpers.php`, but nothing calls it.
+The shipping price needs the `distance` that the app sends. Without it the client pays only the fixed fee. A `distance()` helper exists in `app/Helpers/helpers.php`, but nothing calls it.
 
-- [x] Calculate the straight-line distance on the server from the vendor and client locations, in the cart and in the order, and ignore the `distance` in the request.
+- [x] Use the `distance` that the app sends. When it sends none, or zero, calculate the straight line on the server from the vendor and client locations.
 - [x] Put the shipping calculation in one place. `CartService` and `OrderService` each have their own copy.
 - [x] With more than one vendor, start at the vendor farthest from the client, go to the nearest vendor left each time, and end at the client.
 - [x] A vendor with no coordinates adds no distance but still counts as a stop.
@@ -131,10 +128,10 @@ The shipping price uses the `distance` that the app sends, so a client can lower
 
 The stop price is now part of every delivery with a known address. Before, a request with no distance paid only the fixed fee.
 
-Tests: one vendor, two vendors, a request with a false `distance`, pickup orders (shipping 0), and the same price in the cart and the order.
+Tests: one vendor, two vendors, a `distance` from the app, pickup orders (shipping 0), and the same price in the cart and the order.
 
 ## After this branch
 
+- The server cannot tell if the `distance` from the app is true, so a client who changes the request can lower the shipping. A maps service on the server closes this.
 - Test gateway: returns waiting with a link to a page that has success and failure, then calls our webhook.
 - An "awaiting payment" order status that ends after 30 minutes and returns the stock. Admin and vendor notifications are sent after the payment.
-- A maps service for the distance.

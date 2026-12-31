@@ -40,6 +40,7 @@ return [
         'scheduled'                     => 'Scheduled',
         'transferred'                   => 'Transferred',
         'credit_payment'                => 'Credit Payment',
+        'cash_settlement'               => 'Cash settlement',
 
         // PaymentMethod
         'online'                        => 'Online',

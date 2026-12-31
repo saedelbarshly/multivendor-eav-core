@@ -125,6 +125,27 @@ class ClientCredit extends Model implements Payable
     }
 
     /**
+     * The credit can be used until the end of its last day
+     */
+    public function isPastExpiry(): bool
+    {
+        return $this->expires_at && $this->expires_at->lt(today());
+    }
+
+    /**
+     * A vendor gives one credit at a time. The next one waits until this one
+     * expires and nothing is owed on it.
+     */
+    public function scopeOpen($query)
+    {
+        return $query->whereNot('status', ClientCreditStatus::PAID)
+            ->where(fn ($query) => $query
+                ->where('used_credit', '>', 0)
+                ->orWhereNull('expires_at')
+                ->orWhereDate('expires_at', '>=', today()));
+    }
+
+    /**
      * Get available credit
      */
     public function getAvailableCreditAttribute(): float

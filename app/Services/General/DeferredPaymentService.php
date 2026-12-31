@@ -242,7 +242,8 @@ class DeferredPaymentService
         $credit->update([
             'used_credit' => $usedCredit,
             'vat_amount' => round($credit->vat_amount - $vat, 2),
-            ...($usedCredit <= 0 ? ['status' => ClientCreditStatus::PAID, 'paid_at' => now()] : []),
+            // A credit that has not expired stays open for new orders
+            ...($usedCredit <= 0 && $credit->isPastExpiry() ? ['status' => ClientCreditStatus::PAID, 'paid_at' => now()] : []),
         ]);
 
         $transactions->pluck('transactionable_id')->unique()->each($this->markOrderAsPaid(...));

@@ -41,21 +41,25 @@ class PaymentController extends Controller
         COUNT(*) as total_payments,
         SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as paid,
         SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as not_paid,
-        SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as failed
+        SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as failed,
+        SUM(CASE WHEN payment_status = ? THEN 1 ELSE 0 END) as partially_paid
     ", [
             PaymentStatus::PAID->value,
             PaymentStatus::NOT_PAID->value,
             PaymentStatus::FAILED->value,
+            PaymentStatus::PARTIALLY_PAID->value,
         ])->first();
 
         $totalPayments = (int) ($paymentStats->total_payments ?? 0);
         $paidCount     = (int) ($paymentStats->paid ?? 0);
         $notPaidCount  = (int) ($paymentStats->not_paid ?? 0);
         $failedCount   = (int) ($paymentStats->failed ?? 0);
+        $partiallyPaidCount = (int) ($paymentStats->partially_paid ?? 0);
 
         $paidPercentage     = $totalPayments > 0 ? round(($paidCount / $totalPayments) * 100, 2) : 0;
         $notPaidPercentage  = $totalPayments > 0 ? round(($notPaidCount / $totalPayments) * 100, 2) : 0;
         $failedPercentage   = $totalPayments > 0 ? round(($failedCount / $totalPayments) * 100, 2) : 0;
+        $partiallyPaidPercentage = $totalPayments > 0 ? round(($partiallyPaidCount / $totalPayments) * 100, 2) : 0;
 
         /**
          * =========================================================
@@ -86,7 +90,7 @@ class PaymentController extends Controller
 
             $lineLabels[] = $month->format('M Y');
 
-            $monthlyRevenue = Payment::where('payment_status', PaymentStatus::PAID)
+            $monthlyRevenue = Payment::whereIn('payment_status', [PaymentStatus::PAID, PaymentStatus::PARTIALLY_PAID])
                 ->whereYear('created_at', $month->year)
                 ->whereMonth('created_at', $month->month)
                 ->sum('paid_amount');
@@ -148,6 +152,7 @@ class PaymentController extends Controller
                 'paid'           => $paidCount,
                 'not_paid'       => $notPaidCount,
                 'failed'         => $failedCount,
+                'partially_paid' => $partiallyPaidCount,
             ],
 
             'financial' => [
@@ -166,16 +171,19 @@ class PaymentController extends Controller
                     PaymentStatus::PAID->getLabel(),
                     PaymentStatus::NOT_PAID->getLabel(),
                     PaymentStatus::FAILED->getLabel(),
+                    PaymentStatus::PARTIALLY_PAID->getLabel(),
                 ],
                 'data' => [
                     $paidPercentage,
                     $notPaidPercentage,
                     $failedPercentage,
+                    $partiallyPaidPercentage,
                 ],
                 'counts' => [
                     'paid'     => $paidCount,
                     'not_paid' => $notPaidCount,
                     'failed'   => $failedCount,
+                    'partially_paid' => $partiallyPaidCount,
                 ],
             ],
 

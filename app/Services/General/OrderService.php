@@ -47,6 +47,11 @@ class OrderService
             // 1. Lock the cart. A second tap waits here and then finds it empty.
             $cart = Cart::where('user_id', $user->id)->lockForUpdate()->first();
 
+            // The products are locked before anything else is read. MySQL would show
+            // the stock as it was at the first normal read, not after the wait.
+            $productIds = $cart?->items()->toBase()->lockForUpdate()->pluck('product_id');
+            Product::whereKey($productIds ?? [])->orderBy('id')->toBase()->lockForUpdate()->pluck('id');
+
             // 2. Get Cart Items with variant support
             $cartItems = $cart?->items()->with(['product', 'variant', 'vendor'])->get();
 
@@ -78,7 +83,7 @@ class OrderService
 
             // 8. Calculate shipping cost, like the cart
             $deliveryMethod = $data['delivery_method'] ?? 'delivery';
-            $totalShippingCost = $this->shipping->quote($cartItems, $user, $location, $deliveryMethod)->cost;
+            $totalShippingCost = $this->shipping->quote($cartItems, $user, $location, $deliveryMethod, $data['distance'] ?? null)->cost;
 
             $clientType = $user->subscription()->active()->exists()
                 ? ClientType::PREMIUM->value
@@ -448,6 +453,9 @@ class OrderService
     private function validateQuantityAvailability($cartItems): void
     {
         foreach ($cartItems as $item) {
+            // The same product can be on more than one line
+            $requestedQty = $cartItems->where('product_id', $item->product_id)->where('variant_id', $item->variant_id)->sum('quantity');
+
             // Check if this is a variant product or simple product
             if ($item->variant_id && $item->variant) {
                 // Variant product - check variant inventory
@@ -460,11 +468,11 @@ class OrderService
             }
 
             // Validate quantity
-            if ($item->quantity > $availableQty) {
+            if ($requestedQty > $availableQty) {
                 throw new \Exception(
                     trans('Insufficient stock for :product. Requested: :requested, Available: :available', [
                         'product' => $productName,
-                        'requested' => $item->quantity,
+                        'requested' => $requestedQty,
                         'available' => $availableQty
                     ])
                 );

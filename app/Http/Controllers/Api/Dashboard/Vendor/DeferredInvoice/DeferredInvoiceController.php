@@ -78,9 +78,10 @@ class DeferredInvoiceController extends Controller
             // Get the accepted deferred invoice
             $invoice = DeferredInvoice::accepted()->findOrFail($id);
 
-            // Check if client already has any credit from this vendor
+            // Check if client already has an open credit from this vendor
             $existingCredit = ClientCredit::where('client_id', $invoice->user_id)
                 ->where('vendor_id', $vendor->id)
+                ->open()
                 ->first();
 
             if ($existingCredit) {

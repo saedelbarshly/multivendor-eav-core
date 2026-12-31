@@ -18,8 +18,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * The server measures the distance itself. The client is at latitude 24 and
- * everyone is on the same longitude, where a tenth of a degree is 11.12 km.
+ * The app can send the distance. Without it the server measures a straight
+ * line. The client is at latitude 24 and everyone is on the same longitude, where a tenth of a degree is 11.12 km.
  * The price is 2 for each km, 5 for each vendor and 10 for the order.
  */
 class ShippingTest extends TestCase
@@ -69,20 +69,36 @@ class ShippingTest extends TestCase
         ];
     }
 
-    #[DataProvider('falseDistances')]
-    public function test_the_distance_in_the_request_is_ignored(mixed $distance): void
+    #[DataProvider('sentDistances')]
+    public function test_the_distance_from_the_app_comes_first(mixed $distance, float $used, float $cost): void
     {
         $this->addVendor(24.1);
 
-        $this->cart(['distance' => $distance])->assertJsonPath('data.shipping_cost', 37.24);
+        $cart = $this->cart(['distance' => $distance])->json('data');
         $this->order(['distance' => $distance])->assertCreated();
 
-        $this->assertEquals(37.24, Payment::sole()->shipping_cost);
+        $this->assertEquals($used, $cart['distance']);
+        $this->assertEquals($cost, $cart['shipping_cost']);
+        $this->assertEquals($cost, Payment::sole()->shipping_cost);
     }
 
-    public static function falseDistances(): array
+    public static function sentDistances(): array
     {
-        return [[0], [0.01], [500]];
+        return [
+            'the way on the road' => [15.5, 15.5, 46],
+            'zero is not a way'   => [0, 11.12, 37.24],
+            'nothing sent'        => [null, 11.12, 37.24],
+        ];
+    }
+
+    public function test_a_wrong_distance_is_refused(): void
+    {
+        $this->addVendor(24.1);
+
+        foreach ([-1, 'far'] as $distance) {
+            $this->getJson('/api/app/client/cart?distance=' . $distance)->assertStatus(422);
+            $this->order(['distance' => $distance])->assertStatus(422);
+        }
     }
 
     public function test_the_default_location_of_the_vendor_is_used(): void

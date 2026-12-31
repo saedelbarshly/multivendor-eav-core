@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\App\Client\Search;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\App\Search\SearchResource;
-use App\Models\Search;
 use App\Models\User;
 
 class SearchController extends Controller
@@ -32,7 +31,7 @@ class SearchController extends Controller
 
     public function deleteOne($id)
     {
-        $search = Search::findOrFail($id);
+        $search = $this->user->search()->findOrFail($id);
         $search->delete();
         return json(null, trans('Keyword removed successfully'));
     }

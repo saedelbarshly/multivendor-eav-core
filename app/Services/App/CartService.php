@@ -27,12 +27,13 @@ class CartService
         ?Location $address = null,
         $couponCode = null,
         $deliveryMethod = null,
-        $paymentMethod = null
+        $paymentMethod = null,
+        ?float $sentDistance = null
     ): array {
 
         $cartSubTotal = $this->calcCartItem($items);
 
-        $shipping = $this->shippingService->quote($items, $user, $address, $deliveryMethod ?? 'delivery');
+        $shipping = $this->shippingService->quote($items, $user, $address, $deliveryMethod ?? 'delivery', $sentDistance);
         $totalShipping = $shipping->cost;
 
         // 2️⃣ Coupon

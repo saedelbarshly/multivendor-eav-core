@@ -122,12 +122,11 @@ class DeferredPaymentTest extends TestCase
         $this->repay($this->vendor)
             ->assertOk()
             ->assertJsonPath('data.payment.payment_status', 'paid')
-            ->assertJsonPath('data.credit.status', 'paid');
+            ->assertJsonPath('data.credit.status', 'active');
 
         $credit = $this->credit($this->vendor);
         $this->assertUsed(0, $this->vendor);
         $this->assertEquals(0, $credit->vat_amount);
-        $this->assertNotNull($credit->paid_at);
         $this->assertSame(PaymentStatus::PAID, OrderGroup::sole()->payment->payment_status);
         $this->assertEquals(10, OrderGroup::sole()->payment->paid_amount);
         $this->assertEquals(OrderGroup::sole()->orders()->value('vendor_payout'), $this->vendor->wallet()->value('balance'));
@@ -150,10 +149,57 @@ class DeferredPaymentTest extends TestCase
         $this->repay($this->vendor)->assertStatus(400);
 
         $this->complete(OrderGroup::latest('id')->first());
-        $this->repay($this->vendor)->assertOk()->assertJsonPath('data.credit.status', 'paid');
+        $this->repay($this->vendor)->assertOk()->assertJsonPath('data.credit.used_credit', 0);
 
         $this->assertUsed(0, $this->vendor);
         $this->assertEquals(Order::sum('vendor_payout'), $this->vendor->wallet()->value('balance'));
+    }
+
+    public function test_a_repaid_credit_is_used_again(): void
+    {
+        $this->addCredit($this->vendor, 115);
+        $this->order([$this->vendor])->assertCreated();
+        $this->complete(OrderGroup::sole());
+        $this->order([$this->vendor])->assertStatus(400);
+
+        $this->repay($this->vendor)->assertOk();
+
+        $this->order([$this->vendor])->assertCreated();
+    }
+
+    public function test_an_overdue_credit_closes_when_it_is_repaid(): void
+    {
+        $this->addCredit($this->vendor);
+        $this->order([$this->vendor]);
+        $this->complete(OrderGroup::sole());
+        $this->travel(31)->days();
+        $this->artisan('inventory:check-client-credit');
+        $this->assertSame(ClientCreditStatus::OVERDUE, $this->credit($this->vendor)->status);
+        $this->requestCredit($this->vendor)->assertStatus(400);
+
+        $this->repay($this->vendor)->assertOk()->assertJsonPath('data.credit.status', 'paid');
+
+        $this->assertNotNull($this->credit($this->vendor)->paid_at);
+        $this->requestCredit($this->vendor)->assertOk();
+    }
+
+    public function test_a_vendor_gives_a_new_credit_after_the_old_one_expires(): void
+    {
+        $this->addCredit($this->vendor);
+        $this->requestCredit($this->vendor)->assertStatus(400);
+
+        $this->travel(30)->days();
+        $this->requestCredit($this->vendor)->assertStatus(400);
+
+        $this->travel(1)->days();
+        $this->artisan('inventory:check-client-credit');
+        // Nothing is owed, so the client gets no reminder to pay
+        $this->assertSame(ClientCreditStatus::ACTIVE, $this->credit($this->vendor)->status);
+        $this->requestCredit($this->vendor)->assertOk();
+
+        $this->assertSame(2, ClientCredit::count());
+        $this->order([$this->vendor])->assertCreated();
+        $this->assertEquals([0, 115], ClientCredit::orderBy('id')->pluck('used_credit')->all());
     }
 
     public function test_an_order_completed_during_the_payment_waits_for_the_next_one(): void
@@ -271,9 +317,14 @@ class DeferredPaymentTest extends TestCase
 
     private function addCredit(User $vendor, float $limit = 500): void
     {
+        $this->requestCredit($vendor, $limit)->assertOk();
+    }
+
+    private function requestCredit(User $vendor, float $limit = 500)
+    {
         $this->actingIn($vendor);
-        $this->postJson("/api/dashboard/vendor/deferred-invoices/{$this->invoice->id}/add-credit", ['credit_limit' => $limit])
-            ->assertOk();
+
+        return $this->postJson("/api/dashboard/vendor/deferred-invoices/{$this->invoice->id}/add-credit", ['credit_limit' => $limit]);
     }
 
     /** One product of 100 from each vendor, with 15% vat and 10 for the shipping */

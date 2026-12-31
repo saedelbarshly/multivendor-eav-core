@@ -44,7 +44,7 @@ class OrderController extends Controller
 
     public function show($id)
     {
-        $order = OrderGroup::loadRelations()->where('id', $id)->firstOrFail();
+        $order = OrderGroup::loadRelations()->where('client_id', $this->user->id)->findOrFail($id);
         return json(OrderResource::make($order), trans('Order retrieved successfully'));
     }
 

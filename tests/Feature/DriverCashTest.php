@@ -8,6 +8,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\UserType;
+use App\Enums\WalletTransactionType;
 use App\Models\DriverCashMovement;
 use App\Models\Merchant;
 use App\Models\Order;
@@ -15,6 +16,7 @@ use App\Models\OrderGroup;
 use App\Models\Payment;
 use App\Models\Setting;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use App\Services\General\DriverCashService;
 use App\Services\General\PaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -132,6 +134,30 @@ class DriverCashTest extends TestCase
         $this->assertSame(OrderStatus::COMPLETED, $group->refresh()->status);
         $this->assertSame(PaymentStatus::PAID, $group->payment->payment_status);
         $this->assertSame(0, DriverCashMovement::count());
+
+        // The vendor took 115 from the client and earned 100 of it
+        $this->assertEquals(-15, $this->vendor->wallet()->value('balance'));
+        $this->assertSame(WalletTransactionType::CASH_SETTLEMENT, WalletTransaction::sole()->type);
+        $this->assertEquals(15, WalletTransaction::sole()->amount);
+    }
+
+    public function test_the_platform_pays_the_coupon_of_a_pickup_order(): void
+    {
+        $group = $this->orderGroup(OrderStatus::PROCESSING, delivery: DeliveryMethod::RECEIVE);
+        $group->orders()->update(['total' => 80]);
+
+        $this->assertTrue($group->orders()->sole()->deliver());
+
+        $this->assertEquals(20, $this->vendor->wallet()->value('balance'));
+    }
+
+    public function test_a_pickup_order_that_was_paid_online_pays_the_vendor(): void
+    {
+        $group = $this->orderGroup(OrderStatus::PROCESSING, null, PaymentMethod::ONLINE, DeliveryMethod::RECEIVE);
+
+        $this->assertTrue($group->orders()->sole()->deliver());
+
+        $this->assertEquals(100, $this->vendor->wallet()->value('balance'));
     }
 
     public function test_a_driver_at_the_limit_gets_no_new_cash_order(): void

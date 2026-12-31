@@ -19,16 +19,25 @@ class ShippingService
      *
      * @param Collection $items Cart items
      * @param Location|null $address Where the client wants the order. The cart can be opened without one.
+     * @param float|null $sentDistance The way on the road, measured by the app. Without it the
+     *                                 distance is a straight line. Zero counts as not sent.
      */
-    public function quote(Collection $items, User|Guest $user, ?Location $address, string $deliveryMethod): ShippingQuote
-    {
+    public function quote(
+        Collection $items,
+        User|Guest $user,
+        ?Location $address,
+        string $deliveryMethod,
+        ?float $sentDistance = null
+    ): ShippingQuote {
         if ($deliveryMethod === DeliveryMethod::RECEIVE->value) {
             return new ShippingQuote(cost: 0);
         }
 
-        $distance = $address && $this->hasCoordinates($address)
-            ? $this->distances->route($this->vendorLocations($items), $address)
-            : null;
+        $distance = match (true) {
+            $sentDistance > 0 => $sentDistance,
+            $address && $this->hasCoordinates($address) => $this->distances->route($this->vendorLocations($items), $address),
+            default => null,
+        };
 
         if ($user instanceof User && $user->subscription()->active()->exists()) {
             return new ShippingQuote(cost: 0, distance: $distance);

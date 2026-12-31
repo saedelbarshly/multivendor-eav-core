@@ -133,7 +133,7 @@ class DeferredInvoiceController extends Controller
      */
     public function credits(ClientCreditFilter $filter, $id)
     {
-        $invoice = DeferredInvoice::findOrFail($id);
+        $invoice = DeferredInvoice::where('user_id', Auth::id())->findOrFail($id);
 
         $credits = ClientCredit::where('deferred_invoice_id', $invoice->id)
             ->with('vendor')

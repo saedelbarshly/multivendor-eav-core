@@ -41,6 +41,7 @@ class CheckClientCredit extends Command
         ClientCredit::query()
             ->whereNotIn('status', [ClientCreditStatus::PAID, ClientCreditStatus::OVERDUE])
             ->where('expires_at', '<', $now)
+            ->where('used_credit', '>', 0)
             ->with('client:id')
             ->chunkById(200, function ($credits) use (&$count) {
                 foreach ($credits as $credit) {

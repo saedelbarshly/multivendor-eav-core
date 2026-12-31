@@ -37,6 +37,7 @@ class CartController extends Controller
         $request->validate([
             'delivery_method' => ['nullable', new Enum(DeliveryMethod::class)],
             'payment_method' => ['nullable', new Enum(PaymentMethod::class)],
+            'distance' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         // Get delivery method from request, default to 'delivery' if not provided
@@ -50,7 +51,7 @@ class CartController extends Controller
             ?? $user->locations()->where('is_default', 1)->first()
             : null;
 
-        $details = $this->cartService->calculate($cart->items, $user, $location, $request->code, $deliveryMethod, $paymentMethod);
+        $details = $this->cartService->calculate($cart->items, $user, $location, $request->code, $deliveryMethod, $paymentMethod, (float) $request->distance);
 
         // Add delivery method to response
         $details['delivery_method'] = $deliveryMethod;

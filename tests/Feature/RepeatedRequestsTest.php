@@ -72,6 +72,18 @@ class RepeatedRequestsTest extends TestCase
         $this->assertSame(1, $this->client->cart->items()->count());
     }
 
+    /** Parallel orders of different clients need MySQL, because SQLite ignores row locks */
+    public function test_two_lines_of_one_product_cannot_pass_the_stock(): void
+    {
+        $product = $this->fillCart();
+        $this->client->cart->items()->create(['vendor_id' => $this->vendor->id, 'product_id' => $product->id, 'quantity' => 4]);
+        $this->client->wallet()->create(['balance' => 1000]);
+
+        $this->placeOrder()->assertStatus(400);
+
+        $this->assertSame(0, OrderGroup::count());
+    }
+
     public function test_a_failed_payment_puts_the_items_back_in_the_cart(): void
     {
         $this->spendBalanceDuringPayment();

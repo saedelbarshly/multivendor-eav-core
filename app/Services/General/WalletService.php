@@ -91,26 +91,20 @@ class WalletService
                 throw new \Exception(__('Insufficient balance for withdrawal.'));
             }
 
-            $balanceBefore = $this->getBalance();
-            $balanceAfter = $balanceBefore - $amount;
+            return $this->take($amount, $type, $status, $reference, $modelable, $note);
+        });
+    }
 
-            $transaction = $this->wallet->transactions()->create([
-                'user_id'        => $this->user->id,
-                'modelable_type' => $modelable ? get_class($modelable) : null,
-                'modelable_id'   => $modelable ? $modelable->id : null,
-                'balance_before' => $balanceBefore,
-                'balance_after'  => $balanceAfter,
-                'amount'         => $amount,
-                'type'           => $type,
-                'status'         => $status,
-                'reference'      => $reference,
-                'note'           => $note,
-            ]);
+    /**
+     * Take an amount that the user already owes. Unlike a withdrawal it is
+     * never refused, so the balance can go below zero until the next deposit.
+     */
+    public function charge(float $amount, WalletTransactionType $type, ?Model $modelable = null, ?string $note = null)
+    {
+        return DB::transaction(function () use ($amount, $type, $modelable, $note) {
+            $this->lockWallet();
 
-            $this->wallet->update(['balance' => $balanceAfter]);
-            $this->wallet->refresh();
-
-            return $transaction;
+            return $this->take($amount, $type, modelable: $modelable, note: $note);
         });
     }
 
@@ -144,6 +138,31 @@ class WalletService
 
             return $this->wallet;
         });
+    }
+
+    /** Write the transaction and lower the balance of a locked wallet */
+    private function take(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
+    {
+        $balanceBefore = $this->getBalance();
+        $balanceAfter = $balanceBefore - $amount;
+
+        $transaction = $this->wallet->transactions()->create([
+            'user_id'        => $this->user->id,
+            'modelable_type' => $modelable ? get_class($modelable) : null,
+            'modelable_id'   => $modelable ? $modelable->id : null,
+            'balance_before' => $balanceBefore,
+            'balance_after'  => $balanceAfter,
+            'amount'         => $amount,
+            'type'           => $type,
+            'status'         => $status,
+            'reference'      => $reference,
+            'note'           => $note,
+        ]);
+
+        $this->wallet->update(['balance' => $balanceAfter]);
+        $this->wallet->refresh();
+
+        return $transaction;
     }
 
     /**

@@ -41,6 +41,7 @@ return [
         'scheduled'           => 'مجدول',
         'transferred'         => 'محول',
         'credit_payment'      => 'دفع ائتمان',
+        'cash_settlement'     => 'تسوية نقدية',
 
         // PaymentMethod
         'online'   => 'دفع إلكتروني',
