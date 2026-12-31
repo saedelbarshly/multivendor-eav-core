@@ -261,7 +261,7 @@ socket.on(`notification:${userId}`, ({ title, body, notify_type, notify_id }) =>
 
 ### Why notifications are built this way
 
-- An order that fails sends nothing. The `jobs` table is in the same database as the orders, so a transaction that is rolled back takes its notifications with it.
+- An order that is refused sends nothing. The `jobs` table is in the same database as the orders, so a transaction that is rolled back takes its notifications with it.
 - A problem in one channel stays there. Each channel has its own job, so the row is still saved when Firebase is down.
 - Texts are translated late. An automatic notification is saved as the English text and its values, and a broadcast is saved in every language. A push uses the `locale` of the user, and a list uses the `Accept-Language` of the request.
 - A broadcast can be taken back. Deleting it also deletes it from the list of every user who got it. A push or an email that was already delivered stays where it is.
@@ -273,7 +273,8 @@ The costs are these:
 - Broadcasts and automatic notifications share the `default` queue. A broadcast to 1000 clients can add 4000 jobs, and a new order's notification waits behind them.
 - Every night `notifications:delete` deletes rows that are more than a month old. The counts of a broadcast come from those rows, so an old broadcast shows zero recipients.
 - Login accepts `huawei` as a device type, but those devices get no push.
-- A failed order stays silent only while the queue is in the database. If you move the queue to Redis, set `after_commit` to `true` for it in `config/queue.php`.
+- An order is saved before it is paid. If the payment then fails, the admins and the vendors have already been told about a new order.
+- A refused order stays silent only while the queue is in the database. If you move the queue to Redis, set `after_commit` to `true` for it in `config/queue.php`.
 
 ### Where to find the notification code
 
@@ -291,6 +292,160 @@ The costs are these:
 | Socket server and its token check | [`socketio`](socketio) |
 | The nightly cleanup | [`app/Console/Commands/DeleteOldNotification.php`](app/Console/Commands/DeleteOldNotification.php) |
 | Tests | [`tests/Feature/NotificationTest.php`](tests/Feature/NotificationTest.php) |
+
+## How payments work
+
+A client can pay for an order, a subscription or a debt to a vendor, with four payment methods. The payment code doesn't know which of them it is handling. The model says how much it costs and what happens after the payment, and the method says how the money is taken.
+
+```mermaid
+flowchart LR
+    payable["Order, subscription, credit<br>Payable"] -->|"1. create"| row[("payments table<br>not_paid")]
+    row -->|"2. start"| method{"Payment method"}
+    method -->|"wallet, online,<br>deferred"| confirm["confirm"]
+    method -->|"cash: waits until<br>the order is closed"| cash["DriverCashService"]
+    cash --> confirm
+    method -->|refused| fail["fail"]
+    confirm -->|"takes the money"| paid["onPaid<br>on the model"]
+    fail -->|"gives back what<br>was reserved"| failed["onPaymentFailed<br>on the model"]
+```
+
+This is how an order is paid:
+
+1. `OrderService` locks the cart and the products, checks the stock and saves the order. In the same transaction `PaymentService::create` adds a payment that is `not_paid`. The stock, the coupon and any credit are reserved, and the cart is emptied.
+2. After that transaction ends, `PaymentService::start` asks the payment method for the money. The answer is paid, waiting or failed.
+3. If it is paid, `confirm` locks the payment, takes the money, marks it as paid and calls `onPaid` on the order, all in one transaction. If any of these fails, none of them happened.
+4. If it is waiting, nothing changes until someone calls `confirm`. For cash, that is when the order is closed.
+5. If it failed, `fail` keeps the payment with its reason and calls `onPaymentFailed`. The order becomes `failed`, and the stock, the coupon, the credit and the cart items go back.
+
+### The status of a payment
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> not_paid: create
+    not_paid --> paid: confirm
+    not_paid --> partially_paid: confirm a deferred order
+    not_paid --> failed: fail
+    partially_paid --> paid: every vendor is repaid
+```
+
+`confirm` does nothing the second time, so a repeated call is safe. A failed payment can't be confirmed later. A refund doesn't change the status. It is added to `refund_amount`.
+
+### What each method does
+
+| Method | Answer | When the money moves |
+| --- | --- | --- |
+| `wallet` | Paid, or failed if the available balance is too low | At once, from the client's wallet |
+| `online` | Paid | Nowhere yet. This is a simulation that accepts every payment. |
+| `cod` | Waiting | When the order is closed |
+| `deferred` | Paid, for the shipping only | The rest goes on the client's credit and is repaid after the order is completed |
+
+### Who gets the money
+
+This is an order of 100 with 15 of VAT, 15 of shipping and 10 of commission, so the client pays 130. The vendor earns 90 and the driver earns 15.
+
+| Order | Vendor's wallet | Driver's wallet | Cash that the driver holds |
+| --- | --- | --- | --- |
+| Paid by wallet or online | +90 when it is completed | +15 | 0 |
+| Cash on delivery | +90 when it is completed | +15 | +130, until an admin records a handover |
+| Cash at the vendor's store, with no shipping | -25, because the vendor keeps the 115 | No driver | 0 |
+| Deferred | +90 when the client repays the 115 | +15 | 0 |
+
+The cash that a driver holds is separate from the wallet. Like the stock, it is a sum of rows and not a column: `collected` adds and `handed_over` subtracts. A driver who holds `max_debt` can't accept another cash order.
+
+A credit is a limit that one vendor gives one client. Each deferred order takes its part of the limit, and repaying gives it back. The client repays only completed orders, because an open one can still be cancelled.
+
+### Refunds
+
+A cancelled order or a returned item gives money back to the client's wallet through `PaymentService::refund`. It never gives more than `paid_amount` minus `refund_amount`, so cancelling a cash order that nobody paid gives back nothing. Cancelling a deferred order gives back the shipping and takes the rest off the credit.
+
+### Making a model payable
+
+Implement `Payable` on the model:
+
+```php
+class Booking extends Model implements Payable
+{
+    public function payableAmount(): float
+    {
+        return (float) $this->price;
+    }
+
+    public function payer(): User
+    {
+        return $this->client;
+    }
+
+    public function onPaid(Payment $payment): void
+    {
+        $this->update(['status' => 'booked']);
+    }
+
+    public function onPaymentFailed(Payment $payment, string $reason): void
+    {
+        $this->update(['status' => 'cancelled']);
+    }
+}
+```
+
+Create the payment with the model, and start it after the transaction ends:
+
+```php
+$payment = DB::transaction(function () use ($data, $payments) {
+    $booking = Booking::create($data);
+
+    return $payments->create($booking, PaymentMethod::WALLET);
+});
+
+$result = $payments->start($payment);
+```
+
+`$result` tells you if it is paid, waiting or failed, and `$result->reason` has a translated text for the user. If two requests can pay for the same record, check it again under a lock in `onPaid` and throw an exception, as `Subscription` does. The second payment then fails and takes no money.
+
+### Adding a payment gateway
+
+Write a class that implements `IPaymentStrategy` and return it from `PaymentFactory`:
+
+- `start` calls the gateway and returns `PaymentResult::waiting($link)`. It runs outside a transaction, so a slow gateway doesn't hold any locks.
+- `collect` stays empty, because the gateway has the money.
+- The webhook calls `PaymentService::confirm` or `PaymentService::fail`. A webhook that is sent twice is safe.
+
+The order endpoint returns no data today, so it also has to return the link. Orders that are never paid need a job that fails them after a while, or their stock stays reserved.
+
+### Why payments are built this way
+
+- A payable model and a payment method don't know about each other. A new one of either kind works with all of the other.
+- Forgetting a step is loud. A model that is not `Payable` is refused before any money moves.
+- Two requests at the same moment can't spend the same balance, buy the last unit twice or pay for one subscription twice. Each one locks the row it changes and reads it again.
+- A failed payment leaves a trace. It is saved before the money is asked for, so it doesn't disappear with a transaction that is rolled back.
+- A vendor earns the same with every method, because all of them use the `vendor_payout` that was saved with the order.
+
+The costs are these:
+
+- Clients who order the same product wait for each other for a moment, because the product is locked while the order is saved.
+- The shipping price trusts the `distance` that the app sends. A changed request can lower it. Without a distance the server measures a straight line.
+- A vendor's wallet can go below zero after a cash order at the store. The next payout covers it, and the vendor can't withdraw until then.
+- After a repayment the vendor is paid by a queued job. It tries five times, and after that it waits in `failed_jobs`.
+- SQLite ignores row locks, so the test suite can't show that two requests at the same moment are safe. Try such a change on MySQL.
+
+### Where to find the payment code
+
+| What | File |
+| --- | --- |
+| Creating, starting, confirming, failing and refunding | [`app/Services/General/PaymentService.php`](app/Services/General/PaymentService.php) |
+| What a payable model has to have | [`app/Strategy/Payment/Payable.php`](app/Strategy/Payment/Payable.php) |
+| The payment methods and their answers | [`app/Strategy/Payment`](app/Strategy/Payment) |
+| Choosing the class for a method | [`app/Context/Payment/PaymentFactory.php`](app/Context/Payment/PaymentFactory.php) |
+| Saving an order and starting its payment | [`app/Services/General/OrderService.php`](app/Services/General/OrderService.php) |
+| New and renewed subscriptions | [`app/Services/General/SubscriptionService.php`](app/Services/General/SubscriptionService.php) |
+| Credit, repayments and cancelled deferred orders | [`app/Services/General/DeferredPaymentService.php`](app/Services/General/DeferredPaymentService.php) |
+| Cash that drivers hold | [`app/Services/General/DriverCashService.php`](app/Services/General/DriverCashService.php) |
+| Wallet balances and their locks | [`app/Services/General/WalletService.php`](app/Services/General/WalletService.php) |
+| Paying the vendor of a completed order | [`app/States/Order/SubOrder/CompletedState.php`](app/States/Order/SubOrder/CompletedState.php) |
+| Paying the vendor after a repayment | [`app/Listeners/AddVendorWalletOnCreditPaid.php`](app/Listeners/AddVendorWalletOnCreditPaid.php) |
+| The shipping price and the distance | [`app/Services/General/ShippingService.php`](app/Services/General/ShippingService.php), [`app/Services/General/DistanceService.php`](app/Services/General/DistanceService.php) |
+| What is done and what is still open | [`docs/payment-tasks.md`](docs/payment-tasks.md) |
+| Tests | [`tests/Feature/PaymentServiceTest.php`](tests/Feature/PaymentServiceTest.php), [`tests/Feature/DriverCashTest.php`](tests/Feature/DriverCashTest.php), [`tests/Feature/DeferredPaymentTest.php`](tests/Feature/DeferredPaymentTest.php), [`tests/Feature/RefundTest.php`](tests/Feature/RefundTest.php) |
 
 ## Running it with Docker
 
@@ -372,7 +527,7 @@ flowchart LR
 | --- | --- |
 | `nginx` | Takes every request. It accepts uploads up to 100 MB. |
 | `app` | Runs the Laravel API on PHP-FPM. |
-| `queue` | Works through the `default` and `imports` queues. Notifications and Excel imports run here. |
+| `queue` | Works through the `default` and `imports` queues. Notifications, Excel imports and the vendor's money after a repayment run here. |
 | `scheduler` | Runs the scheduled commands, such as writing off expired batches at midnight. |
 | `socket` | Sends live events to clients. Laravel publishes them on the Redis channel `socket-channel`. |
 | `mysql` | Holds the data, and the queued jobs too. |
