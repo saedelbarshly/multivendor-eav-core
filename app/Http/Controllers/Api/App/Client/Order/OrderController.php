@@ -64,7 +64,7 @@ class OrderController extends Controller
 
     public function cancel(CancelOrderRequest $request, int $id)
     {
-        $order = Order::where('id', $id)->firstOrFail();
+        $order = Order::whereRelation('orderGroup', 'client_id', $this->user->id)->findOrFail($id);
         DB::beginTransaction();
         try {
             $reason = $request->validated('reason');

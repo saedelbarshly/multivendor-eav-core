@@ -2,22 +2,14 @@
 
 namespace App\Events;
 
-use App\Models\ClientCredit;
-use Illuminate\Broadcasting\InteractsWithSockets;
+use App\Models\Payment;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
+/** A client repaid completed orders of one vendor */
 class CreditPaidEvent
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use Dispatchable, SerializesModels;
 
-    public ClientCredit $clientCredit;
-
-    /**
-     * Create a new event instance.
-     */
-    public function __construct(ClientCredit $clientCredit)
-    {
-        $this->clientCredit = $clientCredit;
-    }
+    public function __construct(public Payment $payment) {}
 }

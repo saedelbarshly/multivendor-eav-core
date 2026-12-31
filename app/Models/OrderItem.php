@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Casts\ModelCast;
+use App\Enums\ReturnStatus;
+use App\Enums\ReturnType;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -44,6 +46,18 @@ class OrderItem extends Model
     public function returnOrderItem(): HasOne
     {
         return $this->hasOne(ReturnOrderItem::class);
+    }
+
+    /** The units that the client did not ask to return yet. A rejected return does not count. */
+    public function returnableQuantity(): int
+    {
+        $returned = ReturnOrderItem::where('order_item_id', $this->id)
+            ->whereHas('returnOrder', fn ($query) => $query
+                ->where('type', ReturnType::RETURN)
+                ->whereNot('status', ReturnStatus::REJECTED))
+            ->sum('quantity');
+
+        return $this->quantity - (int) $returned;
     }
 
     /**

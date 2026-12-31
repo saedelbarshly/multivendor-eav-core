@@ -32,8 +32,8 @@ class CancelOrderRequest extends ApiMasterRequest
                 return;
             }
 
-            if (!$order->orderGroup->can_cancel_or_return) {
-                $validator->errors()->add('order_id', __('This order cannot be cancelled because a coupon was used'));
+            if (!$order->orderGroup->can_cancel) {
+                $validator->errors()->add('order_id', __('This order cannot be cancelled because a coupon or deferred payment was used'));
             }
         });
     }

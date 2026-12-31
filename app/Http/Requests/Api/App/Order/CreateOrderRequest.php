@@ -25,7 +25,6 @@ class CreateOrderRequest extends ApiMasterRequest
                     $query->where('user_id', auth('api')->id());
                 }),
             ],
-            'distance'          => ['nullable', 'numeric', 'min:0'],
             'route'             => ['sometimes', 'nullable', 'string'],
             'delivery_method'   => ['required', new Enum(DeliveryMethod::class)],
             'coupon_code'       => ['sometimes', 'string', 'exists:coupons,code'],

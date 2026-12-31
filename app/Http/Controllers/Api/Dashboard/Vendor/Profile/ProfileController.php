@@ -2,10 +2,8 @@
 
 namespace App\Http\Controllers\Api\Dashboard\Vendor\Profile;
 
-use App\Context\Payment\PaymentFactory;
 use App\Enums\BillingType;
-use App\Enums\PaymentStatus;
-use App\Enums\SubscriptionStatus;
+use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Dashboard\Vendor\Profile\BankRequest;
 use App\Http\Requests\Api\Dashboard\Vendor\Profile\ChooseBillingTypeRequest;
@@ -22,11 +20,10 @@ use App\Http\Resources\Api\General\ShowProfileResource;
 use App\Http\Resources\Api\General\SimpleBankResource;
 use App\Http\Resources\Api\General\SimpleCategoryResource;
 use App\Models\Package;
-use App\Models\Payment;
 use App\Models\Permission;
-use App\Models\Subscription;
 use App\Models\User;
 use App\Services\General\AuthenticationService;
+use App\Services\General\SubscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -502,72 +499,33 @@ class ProfileController extends Controller
     }
 
 
-    public function subscribe(SubscribeRequest $request)
+    public function subscribe(SubscribeRequest $request, SubscriptionService $subscriptions)
     {
-        DB::beginTransaction();
         try {
             $validated = $request->validated();
             $user = auth('api')->user();
 
             // Get package if provided, otherwise use setting
             $package = isset($validated['package_id']) && $validated['package_id'] ? Package::find($validated['package_id']) : null;
-            $subscriptionAmount = $package ? $package->price : setting('merchant_monthly_subscription_fee');
+            $amount = $package ? $package->price : setting('merchant_monthly_subscription_fee');
 
-            $subscription = Subscription::where('user_id', $user->id)->first();
+            $result = $subscriptions->subscribe($user, $package, $amount, PaymentMethod::from($validated['payment_method']));
 
-            if ($subscription && $subscription->status == SubscriptionStatus::ACTIVE && $subscription->end_at->isFuture()) {
+            if (!$result) {
                 return json(null, __('Your subscription is already active.'));
-            } else {
-                // New or expired subscription - handle both first time and renewal
-                if ($subscription) {
-                    // Renewal
-                    $subscription->update([
-                        'package_id' => $package?->id,
-                        'start_at'   => now(),
-                        'end_at'     => now()->addDays(30),
-                        'status'     => SubscriptionStatus::PENDING,
-                        'amount'     => $subscriptionAmount,
-                    ]);
-                    $subscription->increment('renewal_count');
-                } else {
-                    // First time subscription
-                    $subscription = Subscription::create([
-                        'user_id'    => $user->id,
-                        'package_id' => $package?->id,
-                        'start_at'   => now(),
-                        'end_at'     => now()->addDays(30),
-                        'status'     => SubscriptionStatus::PENDING,
-                        'amount'     => $subscriptionAmount,
-                    ]);
-                }
             }
 
-            $payment = Payment::create([
-                'user_id'        => $user->id,
-                'payable_id'     => $subscription->id,
-                'payable_type'   => Subscription::class,
-                'payment_method' => $validated['payment_method'],
-                'payment_status' => PaymentStatus::PAID,
-                'total'          => $subscriptionAmount,
-                'paid_amount'    => $subscriptionAmount,
-            ]);
-
-            $paymentContext = PaymentFactory::make($validated['payment_method']);
-            $paymentSuccess = $paymentContext->pay($payment);
-
-            if (!$paymentSuccess) {
-                throw new \Exception(__('Payment processing failed. Please try again.'));
+            if ($result->isFailed()) {
+                return json(null, $result->reason, 'failed', 422);
             }
 
-            DB::commit();
-
-            $message = $subscription->renewal_count > 0
+            $user->refresh();
+            $message = $user->subscription->renewal_count > 0
                 ? __('Your subscription has been renewed successfully.')
                 : __('You have successfully subscribed to the package.');
 
-            return json(ShowProfileResource::make($user->refresh()), $message);
+            return json(ShowProfileResource::make($user), $message);
         } catch (\Exception $e) {
-            DB::rollBack();
             return json(null, $e->getMessage() ?: __('Something went wrong.'), 'failed', 422);
         }
     }

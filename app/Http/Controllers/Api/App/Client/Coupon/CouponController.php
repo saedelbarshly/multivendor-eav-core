@@ -16,7 +16,7 @@ class CouponController extends Controller
         $hasActiveSubscription = $user->subscription()->active()->exists();
         
         // Check if user has any orders
-        $hasCompletedOrder = $user->clientOrders()->exists();
+        $hasCompletedOrder = $user->hasPlacedOrder();
 
         $coupons = Coupon::query()
             ->with(['applicable'])

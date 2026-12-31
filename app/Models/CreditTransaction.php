@@ -67,6 +67,33 @@ class CreditTransaction extends Model
     }
 
     /**
+     * Orders that the client still owes. A cancelled order was reversed, and a
+     * repaid one has a payment.
+     */
+    public function scopeOwed($query)
+    {
+        return $query->where('type', 'debit')->whereNull('reversed_by')->whereNull('payment_id');
+    }
+
+    /**
+     * The vendor's order inside the order group. A group has one for each vendor.
+     */
+    public function order(): ?Order
+    {
+        return Order::where('order_group_id', $this->transactionable_id)
+            ->where('vendor_id', $this->clientCredit->vendor_id)
+            ->first();
+    }
+
+    /**
+     * Get the payment that repaid this transaction
+     */
+    public function payment(): BelongsTo
+    {
+        return $this->belongsTo(Payment::class);
+    }
+
+    /**
      * Get the client credit that owns the transaction
      */
     public function clientCredit(): BelongsTo

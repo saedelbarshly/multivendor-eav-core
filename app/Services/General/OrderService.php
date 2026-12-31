@@ -2,7 +2,6 @@
 
 namespace App\Services\General;
 
-use App\Context\Payment\PaymentFactory;
 use App\DTO\Order\OrderCalculationResult;
 use App\DTO\Order\OrderData;
 use App\DTO\Order\OrderGroupData;
@@ -14,18 +13,19 @@ use App\Enums\ClientType;
 use App\Enums\CouponType;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
+use App\Exceptions\PaymentException;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Location;
 use App\Models\Order;
 use App\Models\OrderGroup;
 use App\Models\OrderItem;
-use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Rate;
 use App\Models\User;
 use App\Services\App\CouponService;
 use App\Services\General\DeferredPaymentService;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -34,29 +34,29 @@ class OrderService
 {
     public function __construct(
         private readonly CouponService $coupon,
-        private readonly DeferredPaymentService $deferredPaymentService
+        private readonly DeferredPaymentService $deferredPaymentService,
+        private readonly PaymentService $payments,
+        private readonly ShippingService $shipping
     ) {}
 
     public function createOrder($user, $data): array
     {
-        // 1. Get Cart
-        $cart = $user->cart;
+        $paymentMethod = PaymentMethod::from($data['payment_method']);
 
-        if (!$cart) {
-            throw new \Exception(trans('Cart is empty'));
-        }
+        $order = DB::transaction(function () use ($user, $data, $paymentMethod) {
+            // 1. Lock the cart. A second tap waits here and then finds it empty.
+            $cart = Cart::where('user_id', $user->id)->lockForUpdate()->first();
 
-        // 2. Get Cart Items with variant support
-        $cartItems = $cart->items()->with(['product', 'variant', 'vendor'])->get();
+            // 2. Get Cart Items with variant support
+            $cartItems = $cart?->items()->with(['product', 'variant', 'vendor'])->get();
 
-        if ($cartItems->isEmpty()) {
-            throw new \Exception(trans('Cart is empty'));
-        }
+            if (!$cartItems || $cartItems->isEmpty()) {
+                throw new \Exception(trans('Cart is empty'));
+            }
 
-        // 3. Validate quantity availability before processing
-        $this->validateQuantityAvailability($cartItems);
+            // Validate quantity availability before processing
+            $this->validateQuantityAvailability($cartItems);
 
-        return DB::transaction(function () use ($user, $data, $cartItems) {
             // 3. Calculate item details (like CartService)
             $this->calculateCartItemDetails($cartItems);
 
@@ -76,18 +76,11 @@ class OrderService
             [$coupon, $totalDiscountAmount, $couponMessage, $couponStatus] =
                 $this->coupon->applyCoupon($couponCode, $user, $cartSubTotalForCoupon, $cartItems);
 
-            // 8. Calculate shipping cost based on delivery method and distance (like CartService)
+            // 8. Calculate shipping cost, like the cart
             $deliveryMethod = $data['delivery_method'] ?? 'delivery';
-            $distance = $data['distance'] ?? null;
-            $totalShippingCost = $this->calculateShippingCost($cartItems, $distance, $deliveryMethod);
+            $totalShippingCost = $this->shipping->quote($cartItems, $user, $location, $deliveryMethod)->cost;
 
-            // Check if user has active subscription for free shipping
-            $hasActiveSubscription = $user->subscription()->active()->exists();
-            if ($hasActiveSubscription) {
-                $totalShippingCost = 0;
-            }
-
-            $clientType = $hasActiveSubscription
+            $clientType = $user->subscription()->active()->exists()
                 ? ClientType::PREMIUM->value
                 : ClientType::NORMAL->value;
 
@@ -152,19 +145,19 @@ class OrderService
             }
 
             // 9.5. Validate deferred payment availability if payment method is deferred
-            if ($data['payment_method'] === PaymentMethod::DEFERRED->value) {
+            if ($paymentMethod === PaymentMethod::DEFERRED) {
                 $vendorOrdersCollection = collect($vendorOrders);
                 $this->deferredPaymentService->validateDeferredPaymentAvailability($user->id, $vendorOrdersCollection);
             }
 
-            if ($data['payment_method'] === PaymentMethod::WALLET->value) {
+            if ($paymentMethod === PaymentMethod::WALLET) {
                 $walletService = WalletService::make($user);
                 if ($walletService->getAvailableBalance() < $grandTotals['total']) {
                     throw new \Exception(trans('Insufficient wallet balance.'));
                 }
             }
 
-            // 11. Create Order Group after payment
+            // 11. Create Order Group
             $orderGroupData = OrderGroupData::create(
                 number: 'ORDG-' . strtoupper(Str::random(10)),
                 clientId: $user->id,
@@ -227,12 +220,8 @@ class OrderService
                 }
             }
 
-            // 11. Create Payment using PaymentData DTO
-            $paymentData = PaymentData::create(
-                userId: $user->id,
-                payable_type: OrderGroup::class,
-                payable_id: $orderGroup->id,
-                paymentMethod: PaymentMethod::from($data['payment_method']),
+            // 13. Create the payment. It starts after this transaction ends.
+            $details = PaymentData::create(
                 vatPercentage: $vatPercentage,
                 commissionPercentage: $commissionPercentage,
                 subtotal: $grandTotals['subTotal'],
@@ -241,78 +230,24 @@ class OrderService
                 shippingCost: $grandTotals['shipping'],
                 vatAmount: $grandTotals['vat'],
                 commissionAmount: $grandTotals['commission'],
-                total: $grandTotals['total'], // Always the full order amount
                 discountPaidBy: $coupon ? 'platform' : null
-            );
+            )->toArray();
 
-            $payment = Payment::create($paymentData->toArray());
-
-            // 12. For deferred payment, set paid_amount to reflect online payment only
-            if ($data['payment_method'] === PaymentMethod::DEFERRED->value) {
-                // Validate that shipping cost is greater than 0
-                if ($grandTotals['shipping'] <= 0) {
-                    throw new \Exception(trans('Deferred payment requires shipping cost to be paid online'));
-                }
-
-                // Calculate online payment amount (shipping + vat on shipping, or just shipping)
-                $onlinePaymentAmount = $grandTotals['shipping'];
-
-                // Store the breakdown in metadata
-                $payment->metadata = [
-                    'original_total' => $grandTotals['total'],
-                    'online_payment_amount' => $onlinePaymentAmount,
-                    'deferred_amount' => $grandTotals['total'] - $onlinePaymentAmount,
-                ];
-
-                // Set paid_amount to the online payment amount
-                // Total remains the full order amount
-                $payment->paid_amount = $onlinePaymentAmount;
-                $payment->save();
+            if ($paymentMethod === PaymentMethod::DEFERRED) {
+                $details += $this->deferTheRest($user, collect($vendorOrders), $orderGroup, $grandTotals);
             }
 
-            // 12.5. PROCESS PAYMENT
-            // Process payment using the Payment model (which handles all orders)
-            $paymentContext = PaymentFactory::make($data['payment_method']);
-            $paymentSuccess = $paymentContext->pay($payment);
+            $payment = $this->payments->create($orderGroup, $paymentMethod, $details);
 
-            if (!$paymentSuccess) {
-                // Payment failed - transaction will rollback
-                throw new \Exception('Payment processing failed. Please try again.');
-            }
-
-            // 12.6. PROCESS DEFERRED PAYMENT CREDIT TRANSACTIONS
-            // If payment method is deferred, create credit transactions
-            if ($data['payment_method'] === PaymentMethod::DEFERRED->value) {
-                // Validate that online payment amount (shipping) was paid
-                if ($grandTotals['shipping'] <= 0) {
-                    throw new \Exception(trans('Deferred payment requires online payment for shipping cost'));
-                }
-
-                // Create vendor orders collection for deferred payment service
-                $vendorOrdersCollection = collect($vendorOrders);
-
-                // Process deferred payment transactions
-                $deferredResult = $this->deferredPaymentService->processDeferredPayment(
-                    $user->id,
-                    $vendorOrdersCollection,
-                    $orderGroup
-                );
-
-                // Store deferred payment info in payment record
-                $payment->update([
-                    'deferred_invoice_id' => $deferredResult['deferred_invoice_id'],
-                ]);
-            }
-
-            // 13. Track Coupon Usage
+            // 14. Track Coupon Usage
             if ($coupon && $totalDiscountAmount > 0) {
                 $coupon->markAsUsed($user, $orderGroup);
             }
 
-            // 14. Clear Cart
-            // $cart->items()->delete();
+            // 15. Clear Cart. It is filled again if the payment fails.
+            $cart->items()->delete();
 
-            // 15. Return response using OrderCalculationResult DTO
+            // 16. Return response using OrderCalculationResult DTO
             $calculationResult = OrderCalculationResult::fromGrandTotals(
                 grandSubTotal: $grandTotals['subTotal'],
                 grandDiscount: $grandTotals['discount'],
@@ -329,41 +264,39 @@ class OrderService
                 $calculationResult->toArray()
             );
         });
-    }
 
+        $result = $this->payments->start($order['payment']);
+
+        if ($result->isFailed()) {
+            throw new PaymentException($result->reason);
+        }
+
+        return $order;
+    }
 
     /**
-     * Calculate shipping cost based on distance and number of vendors
-     * Formula: (distance * price_per_km) + (number_of_vendors * price_per_stop) + fixed_fee
-     * If delivery method is 'receive', shipping cost is 0
+     * Put everything but the shipping on the client's credit
+     *
+     * @return array The columns that a deferred payment adds
      */
-    private function calculateShippingCost($items, ?float $distance = null, ?string $deliveryMethod = null): float
+    private function deferTheRest(User $user, Collection $vendorOrders, OrderGroup $orderGroup, array $totals): array
     {
-        // If delivery method is 'receive', no shipping cost
-        if ($deliveryMethod === 'receive') {
-            return 0;
+        if ($totals['shipping'] <= 0) {
+            throw new \Exception(trans('Deferred payment requires shipping cost to be paid online'));
         }
 
-        // Get shipping settings
-        $pricePerKm = (float) setting('price_per_km') ?: 0;
-        $pricePerStop = (float) setting('price_per_stop') ?: 0;
-        $fixedFee = (float) setting('fixed_fee') ?: 0;
+        $deferred = $this->deferredPaymentService->processDeferredPayment($user->id, $vendorOrders, $orderGroup);
 
-        // If no distance provided, return only fixed fee
-        if (!$distance || $distance <= 0) {
-            return $fixedFee;
-        }
-
-        // Count unique vendors in cart
-        $numberOfVendors = $items->pluck('vendor_id')->unique()->count();
-
-        // Calculate shipping cost
-        $distanceCost = $distance * $pricePerKm;
-        $stopsCost = $numberOfVendors * $pricePerStop;
-        $totalShipping = $distanceCost + $stopsCost + $fixedFee;
-
-        return max(0, $totalShipping); // Ensure non-negative
+        return [
+            'deferred_invoice_id' => $deferred['deferred_invoice_id'],
+            'metadata'            => [
+                'original_total'        => $totals['total'],
+                'online_payment_amount' => round($totals['shipping'], 2),
+                'deferred_amount'       => round($totals['total'] - $totals['shipping'], 2),
+            ],
+        ];
     }
+
 
     /**
      * Calculate item details for cart items (matching CartService logic)
@@ -465,6 +398,27 @@ class OrderService
         // Clear existing cart items
         $cart->items()->delete();
 
+        $this->addToCart($cart, $orderGroup);
+
+        // Mark order group as reordered
+        $orderGroup->update(['re_order' => true]);
+    }
+
+    /**
+     * Give the client the cart back after a failed payment, unless they
+     * started a new one.
+     */
+    public function returnToCart(OrderGroup $orderGroup): void
+    {
+        $cart = Cart::firstOrCreate(['user_id' => $orderGroup->client_id]);
+
+        if (!$cart->items()->exists()) {
+            $this->addToCart($cart, $orderGroup);
+        }
+    }
+
+    private function addToCart(Cart $cart, OrderGroup $orderGroup): void
+    {
         // Get all order items from all orders in the order group
         $orderItems = $orderGroup->orders()
             ->with('items')
@@ -482,9 +436,6 @@ class OrderService
                 'quantity'   => $orderItem->quantity,
             ]);
         }
-
-        // Mark order group as reordered
-        $orderGroup->update(['re_order' => true]);
     }
 
     /**

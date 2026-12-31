@@ -21,6 +21,8 @@ class CreditResource extends JsonResource
             'credit_limit' => round($this->credit_limit,2),
             'used_credit' => round($this->used_credit,2),
             'available_credit' => $this->available_credit,
+            // The completed orders, which can be repaid now
+            'payable_amount' => $this->payableAmount(),
             'is_active' => $this->is_active,
             'paid_at' => $this->paid_at?->format('Y-m-d'),
             'notes' => $this->notes,

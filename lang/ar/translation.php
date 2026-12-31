@@ -53,6 +53,10 @@ return [
         'not_paid'        => 'غير مدفوع',
         'partially_paid'  => 'مدفوع جزئياً',
 
+        // DriverCashType
+        'collected'       => 'تم التحصيل',
+        'handed_over'     => 'تم التوريد',
+
         // ProductType
         'simple'   => 'منتج بسيط',
         'variant'  => 'منتج متعدد الخيارات',

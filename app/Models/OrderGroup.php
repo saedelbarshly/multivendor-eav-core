@@ -8,12 +8,15 @@ use App\Enums\OrderStatus;
 use App\Enums\UserType;
 use App\Filter\OrderGroupFilter;
 use App\Notifications\GeneralNotification;
+use App\Services\General\DeferredPaymentService;
 use App\Services\General\NotificationMessages;
+use App\Services\General\OrderService;
 use App\States\Order\OrderGroup\{ PendingState, ShippedState, CancelledState, DeliveredState, ProcessingState, InwarehouseState, FailedState, CompletedState };
 use App\States\Order\OrderGroup\AcceptedState;
 use App\States\Order\OrderGroup\InTheWayState;
 use App\States\Order\OrderGroup\ReceivedState;
 use App\States\Order\OrderGroup\Contracts\IOrderGroupState;
+use App\Strategy\Payment\Payable;
 use App\Traits\RelationResolver;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -23,7 +26,7 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Support\Facades\DB;
 
-class OrderGroup extends Model
+class OrderGroup extends Model implements Payable
 {
     use RelationResolver;
     protected $guarded = ['id', 'created_at', 'updated_at', 'deleted_at'];
@@ -81,6 +84,30 @@ class OrderGroup extends Model
     {
         return $this->morphOne(Payment::class, 'payable');
     }
+
+    public function payableAmount(): float
+    {
+        return (float) $this->orders()->whereNot('status', OrderStatus::CANCELLED)->sum('total');
+    }
+
+    public function payer(): User
+    {
+        return $this->client;
+    }
+
+    public function onPaid(Payment $payment): void
+    {
+        // The order is already waiting for the vendors
+    }
+
+    public function onPaymentFailed(Payment $payment, string $reason): void
+    {
+        $this->failed($reason);
+        Coupon::release($this);
+        app(DeferredPaymentService::class)->reverseDeferredPayment($this);
+        app(OrderService::class)->returnToCart($this);
+    }
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(User::class, 'client_id');

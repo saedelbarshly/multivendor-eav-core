@@ -54,26 +54,11 @@ class OrderResource extends JsonResource
             // Deferred payment breakdown (if applicable)
             'deferred_amount' => $this->when(
                 $payment?->deferred_invoice_id,
-                function () use ($payment) {
-                    // Get the deferred amount from credit transaction for this order
-                    $transaction = \App\Models\CreditTransaction::where('transactionable_type', \App\Models\OrderGroup::class)
-                        ->where('transactionable_id', $this->orderGroup->id)
-                        ->first();
-                    
-                    return $transaction ? round($transaction->amount, 2) : 0;
-                }
+                fn () => round($this->total - $this->shipping_cost, 2)
             ),
             'online_paid_amount' => $this->when(
                 $payment?->deferred_invoice_id,
-                function () use ($payment) {
-                    // Get the deferred amount from credit transaction
-                    $transaction = \App\Models\CreditTransaction::where('transactionable_type', \App\Models\OrderGroup::class)
-                        ->where('transactionable_id', $this->orderGroup->id)
-                        ->first();
-                    
-                    $deferredAmount = $transaction ? $transaction->amount : 0;
-                    return round(($payment?->total ?? 0) - $deferredAmount, 2);
-                }
+                fn () => round($this->shipping_cost, 2)
             ),
 
             'phone_code'                => $this->orderGroup->phone_code,

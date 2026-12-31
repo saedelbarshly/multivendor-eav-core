@@ -6,18 +6,15 @@ use App\Casts\ModelCast;
 use Illuminate\Support\Str;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
-use App\Events\PaymentFailed;
 use App\Filter\PaymentFilter;
 use App\Traits\RelationResolver;
-use App\Enums\SubscriptionStatus;
-use App\Strategy\Payment\IPayable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class Payment extends Model implements IPayable
+class Payment extends Model
 {
     use RelationResolver;
     protected $guarded = ['id', 'created_at', 'updated_at', 'deleted_at', 'failure_reason'];
@@ -32,6 +29,7 @@ class Payment extends Model implements IPayable
         'user_data'         => ModelCast::class . ':' . \App\Models\User::class,
         'payment_status'    => PaymentStatus::class,
         'payment_method'    => PaymentMethod::class,
+        'metadata'          => 'array',
     ];
 
 
@@ -68,39 +66,12 @@ class Payment extends Model implements IPayable
         return $this->morphTo('payable', 'payable_type', 'payable_id', 'id');
     }
 
-    // IPayable interface implementation
-    public function getPayableAmount(): float
+    /**
+     * What has to be paid now. A deferred order pays its shipping now and the
+     * rest later.
+     */
+    public function amountDue(): float
     {
-        return (float) $this->total;
-    }
-
-    public function getUser(): User
-    {
-        return $this->user;
-    }
-
-    public function onPaymentSuccess(): void
-    {
-        $this->update(['payment_status' => PaymentStatus::PAID]);
-        match ($this->payable_type) {
-            OrderGroup::class   => '',
-            Subscription::class => $this->payable->update([
-                'status'        => SubscriptionStatus::ACTIVE,
-            ]),
-            ClientCredit::class => $this->payable->onPaymentSuccess(),
-            default => null,
-        };
-    }
-
-    public function onPaymentFailure(string $reason): void
-    {
-        match ($this->payable_type) {
-            OrderGroup::class   => event(new PaymentFailed($this)),
-            Subscription::class => $this->payable->update([
-                'status' => SubscriptionStatus::PENDING,
-            ]),
-            ClientCredit::class => $this->payable->onPaymentFailure($reason),
-            default => null,
-        };
+        return (float) ($this->metadata['online_payment_amount'] ?? $this->total);
     }
 }

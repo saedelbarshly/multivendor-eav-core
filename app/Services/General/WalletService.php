@@ -57,6 +57,8 @@ class WalletService
     public function deposit(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
     {
         return DB::transaction(function () use ($amount, $type, $status, $reference, $modelable, $note) {
+            $this->lockWallet();
+
             $balanceBefore = $this->getBalance();
             $balanceAfter = $balanceBefore + $amount;
 
@@ -83,6 +85,8 @@ class WalletService
     public function withdrawal(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
     {
         return DB::transaction(function () use ($amount, $type, $status, $reference, $modelable, $note) {
+            $this->lockWallet();
+
             if ($this->getAvailableBalance() < $amount) {
                 throw new \Exception(__('Insufficient balance for withdrawal.'));
             }
@@ -113,6 +117,8 @@ class WalletService
     public function hold(float $amount)
     {
         return DB::transaction(function () use ($amount) {
+            $this->lockWallet();
+
             if ($this->getAvailableBalance() < $amount) {
                 throw new \Exception(__('Insufficient balance to hold.'));
             }
@@ -127,6 +133,8 @@ class WalletService
     public function release(float $amount)
     {
         return DB::transaction(function () use ($amount) {
+            $this->lockWallet();
+
             if ($this->getHoldBalance() < $amount) {
                 throw new \Exception(__('Insufficient hold balance to release.'));
             }
@@ -136,5 +144,15 @@ class WalletService
 
             return $this->wallet;
         });
+    }
+
+    /**
+     * Read the wallet again and keep other requests waiting until the
+     * transaction ends. Every change starts here, because the balance may have
+     * changed since this service was created.
+     */
+    private function lockWallet(): void
+    {
+        $this->wallet = Wallet::query()->lockForUpdate()->findOrFail($this->wallet->id);
     }
 }

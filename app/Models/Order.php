@@ -11,6 +11,7 @@ use App\Traits\RelationResolver;
 use App\Observers\OrderObserver;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Container\Attributes\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\States\Order\SubOrder\Contracts\IOrderState;
@@ -144,14 +145,30 @@ class Order extends Model
 
     public function cancel(?string $reason): bool
     {
-        if (!$this->state->canCancel()) {
-            return false;
-        }
-        $this->cancel_reason = $reason;
-        $this->updateStatus(OrderStatus::CANCELLED);
-        $this->startState(OrderStatus::CANCELLED);
+        return DB::transaction(function () use ($reason) {
+            $this->lockWithGroup();
 
-        return true;
+            if (!$this->state->canCancel()) {
+                return false;
+            }
+            $this->cancel_reason = $reason;
+            $this->updateStatus(OrderStatus::CANCELLED);
+            $this->startState(OrderStatus::CANCELLED);
+
+            return true;
+        });
+    }
+
+    /**
+     * Read the order again and keep other changes to its group waiting. The
+     * orders of a group share one payment, so two of them must not be
+     * cancelled or delivered at the same moment.
+     */
+    private function lockWithGroup(): void
+    {
+        $this->setRelation('orderGroup', OrderGroup::query()->lockForUpdate()->findOrFail($this->order_group_id));
+        $this->setRawAttributes(self::query()->lockForUpdate()->findOrFail($this->id)->getAttributes(), sync: true);
+        $this->setState($this->status);
     }
 
     public function process(): bool
@@ -166,12 +183,18 @@ class Order extends Model
 
     public function deliver(): bool
     {
-        if (!$this->state->canDelivered()) {
-            return false;
-        }
-        $this->updateStatus(OrderStatus::DELIVERED);
-        $this->startState(OrderStatus::DELIVERED);
-        return true;
+        // The last delivered part of a pickup order closes it and pays the vendors
+        return DB::transaction(function () {
+            $this->lockWithGroup();
+
+            if (!$this->state->canDelivered()) {
+                return false;
+            }
+            $this->updateStatus(OrderStatus::DELIVERED);
+            $this->startState(OrderStatus::DELIVERED);
+
+            return true;
+        });
     }
 
     public function complete(): bool

@@ -271,8 +271,18 @@ class ReturnOrder extends Model
         return true;
     }
 
+    /**
+     * The money moves here, so it happens once, even if an admin approves the
+     * same return again.
+     */
     public function delivered($inventoryType)
     {
+        $current = self::query()->lockForUpdate()->findOrFail($this->id);
+
+        if ($current->status !== ReturnStatus::PICKED || isset($current->status_times[ReturnStatus::DELIVERED->value])) {
+            return false;
+        }
+
         $this->update([
             'status' => ReturnStatus::DELIVERED,
         ]);

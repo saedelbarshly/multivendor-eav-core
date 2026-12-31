@@ -7,19 +7,24 @@ use App\Models\Guest;
 use App\Models\Coupon;
 use App\Models\ClientCredit;
 use App\Models\DeferredInvoice;
+use App\Models\Location;
 use App\Enums\ClientCreditStatus;
 use App\Enums\DeferredInvoiceStatus;
+use App\Services\General\ShippingService;
 use Illuminate\Support\Collection;
 use App\Http\Resources\Api\App\Cart\CartItemResource;
 
 class CartService
 {
-    public function __construct(protected CouponService $couponService) {}
+    public function __construct(
+        protected CouponService $couponService,
+        protected ShippingService $shippingService
+    ) {}
 
     public function calculate(
         Collection $items,
         User|Guest $user,
-        $distance = null,
+        ?Location $address = null,
         $couponCode = null,
         $deliveryMethod = null,
         $paymentMethod = null
@@ -27,9 +32,8 @@ class CartService
 
         $cartSubTotal = $this->calcCartItem($items);
 
-        // Calculate shipping cost based on distance and number of vendors
-        // If delivery method is 'receive', shipping cost is 0
-        $totalShipping = $this->calculateShippingCost($items, $distance, $deliveryMethod);
+        $shipping = $this->shippingService->quote($items, $user, $address, $deliveryMethod ?? 'delivery');
+        $totalShipping = $shipping->cost;
 
         // 2️⃣ Coupon
         // Only authenticated Users can apply coupons, Guests cannot
@@ -63,8 +67,8 @@ class CartService
             'total'           => round($total, 2),
         ];
 
-        if ($distance) {
-            $response['distance'] = round($distance, 2);
+        if ($shipping->distance !== null) {
+            $response['distance'] = round($shipping->distance, 2);
         }
 
         if ($couponCode) {
@@ -97,45 +101,12 @@ class CartService
     }
 
     /**
-     * Calculate shipping cost based on distance and number of vendors
-     * Formula: (distance * price_per_km) + (number_of_vendors * price_per_stop) + fixed_fee
-     * If delivery method is 'receive', shipping cost is 0
-     */
-    private function calculateShippingCost(Collection $items, ?float $distance = null, ?string $deliveryMethod = null): float
-    {
-        // If delivery method is 'receive', no shipping cost
-        if ($deliveryMethod === 'receive') {
-            return 0;
-        }
-
-        // Get shipping settings
-        $pricePerKm = (float) setting('price_per_km') ?: 0;
-        $pricePerStop = (float) setting('price_per_stop') ?: 0;
-        $fixedFee = (float) setting('fixed_fee') ?: 0;
-
-        // If no distance provided, return only fixed fee
-        if (!$distance || $distance <= 0) {
-            return $fixedFee;
-        }
-
-        // Count unique vendors in cart
-        $numberOfVendors = $items->pluck('vendor_id')->unique()->count();
-
-        // Calculate shipping cost
-        $distanceCost = $distance * $pricePerKm;
-        $stopsCost = $numberOfVendors * $pricePerStop;
-        $totalShipping = $distanceCost + $stopsCost + $fixedFee;
-
-        return max(0, $totalShipping); // Ensure non-negative
-    }
-
-    /**
      * Get suggested first-order coupon for eligible users
      */
     private function getSuggestedFirstOrderCoupon(User $user, float $cartSubTotal, Collection $items): ?Coupon
     {
         // Check if user has any completed orders
-        $hasCompletedOrder = $user->clientOrders()->exists();
+        $hasCompletedOrder = $user->hasPlacedOrder();
 
         // If user already has orders, don't suggest first-order coupon
         if ($hasCompletedOrder) {

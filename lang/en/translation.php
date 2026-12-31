@@ -52,6 +52,10 @@ return [
         'not_paid'                      => 'Not Paid',
         'partially_paid'                => 'Partially Paid',
 
+        // DriverCashType
+        'collected'                     => 'Collected',
+        'handed_over'                   => 'Handed over',
+
         // ProductType
         'simple'                        => 'Simple',
         'variant'                       => 'Variant',

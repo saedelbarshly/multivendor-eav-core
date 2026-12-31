@@ -4,9 +4,10 @@ namespace App\States\Order\OrderGroup;
 
 use App\Models\Order;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
 use App\Models\OrderGroup;
-use App\Enums\WalletTransactionType;
-use App\Services\General\WalletService;
+use App\Services\General\DeferredPaymentService;
+use App\Services\General\PaymentService;
 use App\Notifications\GeneralNotification;
 use App\Services\General\NotificationMessages;
 use App\States\Order\OrderGroup\Contracts\OrderGroupState;
@@ -18,16 +19,15 @@ class CancelledState extends OrderGroupState
         $client         = $this->client();
         $payment        = $this->payment();
         
-        // Only refund if there's an amount to refund (not already refunded by sub-orders)
-        if ($payment && $payment->total > 0) {
-            $walletService  = WalletService::make($client);
-            $walletService->deposit(
-                amount: $payment->total,
-                type: WalletTransactionType::REFUND,
-                status: 'completed',
-                reference: null,
-                modelable: $this->orderGroup,
-            );
+        // The total is what the sub-orders cancelled before did not take off
+        if ($payment) {
+            // The client of a deferred order paid only its shipping
+            $isDeferred = $payment->payment_method === PaymentMethod::DEFERRED;
+            app(PaymentService::class)->refund($payment, $isDeferred ? $payment->shipping_cost : $payment->total, $this->orderGroup);
+
+            if ($isDeferred) {
+                app(DeferredPaymentService::class)->reverseDeferredPayment($this->orderGroup);
+            }
         }
 
         $this->orderGroup->orders()->whereNot('status', OrderStatus::CANCELLED)->each(function (Order $order) {

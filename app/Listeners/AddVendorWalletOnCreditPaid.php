@@ -4,79 +4,71 @@ namespace App\Listeners;
 
 use App\Enums\WalletTransactionType;
 use App\Events\CreditPaidEvent;
+use App\Models\CreditTransaction;
+use App\Models\Payment;
 use App\Models\WalletTransaction;
+use App\Services\General\WalletService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class AddVendorWalletOnCreditPaid implements ShouldQueue
 {
+    public int $tries = 5;
+
+    /** Seconds to wait before each new try */
+    public array $backoff = [10, 60, 300, 900];
+
     /**
-     * Handle the event.
+     * Give the vendor the payout of the repaid orders, the same amount that a
+     * normal order gives when it is completed.
      */
     public function handle(CreditPaidEvent $event): void
     {
-        try {
-            DB::beginTransaction();
+        DB::transaction(function () use ($event) {
+            // Locked so two runs of this job cannot both add the money
+            $payment = Payment::query()->lockForUpdate()->findOrFail($event->payment->id);
 
-            $clientCredit = $event->clientCredit;
-            $vendor = $clientCredit->vendor;
-
-            // Calculate amount to add to vendor wallet (used_credit - vat_amount)
-            $amountToAdd = $clientCredit->used_credit - ($clientCredit->vat_amount ?? 0);
-
-            if ($amountToAdd <= 0) {
-                Log::warning('Credit paid but no amount to add to vendor wallet', [
-                    'client_credit_id' => $clientCredit->id,
-                    'used_credit' => $clientCredit->used_credit,
-                    'vat_amount' => $clientCredit->vat_amount,
-                ]);
-                DB::rollBack();
+            if ($this->isAlreadyAdded($payment)) {
                 return;
             }
 
-            // Get or create vendor wallet
-            $wallet = $vendor->wallet;
-            if (!$wallet) {
-                $wallet = $vendor->wallet()->create([
-                    'balance' => 0,
-                ]);
+            $payout = CreditTransaction::where('payment_id', $payment->id)->get()
+                ->sum(fn (CreditTransaction $transaction) => $transaction->order()?->vendor_payout ?? 0);
+
+            if ($payout <= 0) {
+                Log::warning('Credit paid but no amount to add to vendor wallet', ['payment_id' => $payment->id]);
+
+                return;
             }
 
-            // Update wallet balance
-            $previousBalance = $wallet->balance;
-            $wallet->balance += $amountToAdd;
-            $wallet->save();
+            WalletService::make($payment->payable->vendor)->deposit(
+                amount: round($payout, 2),
+                type: WalletTransactionType::CREDIT_PAYMENT,
+                modelable: $payment,
+                note: "Payment received for client credit #{$payment->payable_id}",
+            );
+        });
+    }
 
-            // Create wallet transaction
-            WalletTransaction::create([
-                'wallet_id' => $wallet->id,
-                'user_id' => $vendor->id,
-                'type' => WalletTransactionType::CREDIT_PAYMENT,
-                'amount' => $amountToAdd,
-                'balance_before' => $previousBalance,
-                'balance_after' => $wallet->balance,
-                'status' => 'completed',
-                'note' => "Payment received for client credit #{$clientCredit->id}",
-                'modelable_type' => get_class($clientCredit),
-                'modelable_id' => $clientCredit->id,
-            ]);
+    /**
+     * Runs after the last try. The client has paid by then, so the vendor's
+     * money has to be added by hand or by retrying the failed job.
+     */
+    public function failed(CreditPaidEvent $event, \Throwable $exception): void
+    {
+        Log::error('Failed to add amount to vendor wallet after credit payment', [
+            'payment_id' => $event->payment->id,
+            'error' => $exception->getMessage(),
+        ]);
+    }
 
-            DB::commit();
-
-            Log::info('Vendor wallet updated after credit payment', [
-                'client_credit_id' => $clientCredit->id,
-                'vendor_id' => $vendor->id,
-                'amount_added' => $amountToAdd,
-                'new_balance' => $wallet->balance,
-            ]);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Failed to add amount to vendor wallet after credit payment', [
-                'client_credit_id' => $event->clientCredit->id,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
-        }
+    private function isAlreadyAdded(Payment $payment): bool
+    {
+        return WalletTransaction::query()
+            ->where('type', WalletTransactionType::CREDIT_PAYMENT)
+            ->where('modelable_type', Payment::class)
+            ->where('modelable_id', $payment->id)
+            ->exists();
     }
 }

@@ -99,7 +99,7 @@ class DeferredInvoiceController extends Controller
                 'is_active' => true,
                 'expires_at' => now()->addDays(30),
                 'notes' => $request->notes,
-                'status' => ClientCreditStatus::PENDING,
+                'status' => ClientCreditStatus::ACTIVE,
             ]);
 
             // Send notification to client
