@@ -10,6 +10,7 @@ use App\Models\ReturnOrder;
 use App\Models\Variant;
 use App\Notifications\GeneralNotification;
 use App\Services\General\NotificationMessages;
+use App\Services\General\PaymentService;
 use App\Services\General\WalletService;
 use App\States\Return\Contracts\ReturnState;
 
@@ -50,18 +51,11 @@ class DeliveredState extends ReturnState
             );
 
             // Client deposit (refund amount)
-            $walletService = WalletService::make($this->client());
-            $walletService->deposit(
-                amount: $clientAmount,
-                type: WalletTransactionType::REFUND,
-                status: 'completed',
-                reference: null,
-                modelable: $this->returnOrder
-            );
+            app(PaymentService::class)->refund($this->returnOrder->order->orderGroup->payment, $clientAmount, $this->returnOrder);
 
             // Client withdrawal (shipping cost)
             if ($clientShippingCost > 0) {
-                $walletService->withdrawal(
+                WalletService::make($client)->withdrawal(
                     amount: $clientShippingCost,
                     type: WalletTransactionType::WITHDRAWAL,
                     status: 'completed',

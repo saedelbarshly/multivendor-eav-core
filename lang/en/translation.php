@@ -40,6 +40,7 @@ return [
         'scheduled'                     => 'Scheduled',
         'transferred'                   => 'Transferred',
         'credit_payment'                => 'Credit Payment',
+        'cash_settlement'               => 'Cash settlement',
 
         // PaymentMethod
         'online'                        => 'Online',
@@ -51,6 +52,10 @@ return [
         'paid'                          => 'Paid',
         'not_paid'                      => 'Not Paid',
         'partially_paid'                => 'Partially Paid',
+
+        // DriverCashType
+        'collected'                     => 'Collected',
+        'handed_over'                   => 'Handed over',
 
         // ProductType
         'simple'                        => 'Simple',

@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\Dashboard\Admin\Contact\ContactController;
 use App\Http\Controllers\Api\Dashboard\Admin\Country\CountryController;
 use App\Http\Controllers\Api\Dashboard\Admin\Coupon\CouponController;
 use App\Http\Controllers\Api\Dashboard\Admin\DeferredInvoice\DeferredInvoiceController;
+use App\Http\Controllers\Api\Dashboard\Admin\DriverCash\DriverCashController;
 use App\Http\Controllers\Api\Dashboard\Admin\Faq\FaqController;
 use App\Http\Controllers\Api\Dashboard\Admin\Feature\FeatureController;
 use App\Http\Controllers\Api\Dashboard\Admin\Home\HomeController;
@@ -204,6 +205,12 @@ Route::middleware(['set_locale', 'user_type'])->group(function () {
         Route::get('wallets/user/{userId}', [WalletController::class, 'showByUser'])->name('wallets.show-by-user');
         Route::post('wallets/transaction', [WalletController::class, 'createTransaction'])->name('wallets.create-transaction');
         Route::apiResource('wallets', WalletController::class);
+
+        Route::controller(DriverCashController::class)->prefix('driver-cash')->group(function () {
+            Route::get('', 'index')->name('driver-cash.index');
+            Route::get('{driver}', 'show')->name('driver-cash.show');
+            Route::post('{driver}/handover', 'handover')->name('driver-cash.handover');
+        });
 
         Route::apiResource('ratings', RatingController::class);
         Route::get('orders/without-pagination', [OrderController::class, 'all'])->middleware('permission:orders.index');

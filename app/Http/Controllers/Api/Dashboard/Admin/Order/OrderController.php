@@ -46,9 +46,14 @@ class OrderController extends Controller
         $orderGroup = OrderGroup::findOrFail($id);
         DB::beginTransaction();
         try {
+            // Read again under a lock, so the order cannot be closed twice
+            $orderGroup = OrderGroup::query()->lockForUpdate()->findOrFail($orderGroup->id);
 
-            if ($request->status == OrderStatus::CANCELLED) {
-                $orderGroup->cancel($request->validated('reason'));
+            if ($request->status === OrderStatus::CANCELLED->value) {
+                if (!$orderGroup->cancel($request->validated('reason'))) {
+                    DB::rollBack();
+                    return json(null, trans('Order cannot be canceled in current state'), 'error', 400);
+                }
                 DB::commit();
                 return json(
                     new SimpleOrderResource($orderGroup),

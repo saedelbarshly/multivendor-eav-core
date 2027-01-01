@@ -33,7 +33,7 @@ class OrderResource extends JsonResource
             'location'          => LocationResource::make($this->location),
             'payment_method'    => $payment?->payment_method,
             'payment_method_translation'  => $payment?->payment_method?->getLabel(),
-            'can_cancel_or_return' => $this->can_cancel_or_return,
+            'can_cancel_or_return' => $this->can_cancel,
             'sub_orders'        => SubOrderResource::collection($this->orders->load('vendor', 'items')),
             'status_times'      => $this->formattedStatusTimes,
             'status'            => $this->status,

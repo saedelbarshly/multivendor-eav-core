@@ -2,14 +2,15 @@
 
 namespace App\Models;
 
-use App\Enums\PaymentStatus;
 use App\Enums\SubscriptionStatus;
+use App\Exceptions\PaymentException;
 use App\Filter\SubscriptionFilter;
+use App\Strategy\Payment\Payable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 
-class Subscription extends Model
+class Subscription extends Model implements Payable
 {
     /** @use HasFactory<\Database\Factories\SubscriptionFactory> */
     use HasFactory;
@@ -52,6 +53,46 @@ class Subscription extends Model
     {
         return $query->where('status', SubscriptionStatus::ACTIVE)
             ->where('end_at', '>', now());
+    }
+
+    public function isActive(): bool
+    {
+        return $this->status === SubscriptionStatus::ACTIVE && $this->end_at?->isFuture();
+    }
+
+    public function payableAmount(): float
+    {
+        return (float) $this->amount;
+    }
+
+    public function payer(): User
+    {
+        return $this->user;
+    }
+
+    public function onPaid(Payment $payment): void
+    {
+        $current = self::query()->lockForUpdate()->findOrFail($this->id);
+
+        // Two requests at the same moment can both create a payment
+        if ($current->isActive()) {
+            throw new PaymentException("Subscription {$this->id} is already active.");
+        }
+
+        // Only a subscription that was paid before has a start date
+        $isRenewal = $current->start_at !== null;
+
+        $this->update([
+            'status'        => SubscriptionStatus::ACTIVE,
+            'start_at'      => now(),
+            'end_at'        => now()->addDays(30),
+            'renewal_count' => $current->renewal_count + ($isRenewal ? 1 : 0),
+        ]);
+    }
+
+    public function onPaymentFailed(Payment $payment, string $reason): void
+    {
+        // The status and the dates change only when it is paid
     }
 
     protected function remainingDays(): Attribute

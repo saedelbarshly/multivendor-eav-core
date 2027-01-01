@@ -52,11 +52,11 @@ class CartVendorResource extends JsonResource
             return false;
         }
 
-        // Check if there's an active, non-expired, pending credit for this vendor with available balance
+        // Check if there's an active, non-expired credit for this vendor with available balance
         $credit = ClientCredit::where('deferred_invoice_id', $deferredInvoice->id)
             ->where('vendor_id', $this->id)
             ->where('is_active', 1)
-            ->where('status', ClientCreditStatus::PENDING)
+            ->where('status', ClientCreditStatus::ACTIVE)
             ->where(function ($query) {
                 $query->whereNull('expires_at')
                     ->orWhereDate('expires_at', '>=', now()->toDateString());

@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Models\Role;
 use App\Models\Device;
 use App\Enums\UserType;
+use App\Enums\OrderStatus;
 use App\Enums\UserStatus;
 use App\Models\Category;
 use App\Models\Location;
@@ -284,6 +285,18 @@ class User extends Authenticatable implements JWTSubject
     public function clientOrders()
     {
         return $this->hasMany(OrderGroup::class, 'client_id');
+    }
+
+    /** The cash that a driver holds */
+    public function cashMovements(): HasMany
+    {
+        return $this->hasMany(DriverCashMovement::class, 'driver_id');
+    }
+
+    /** An order whose payment failed does not count as a first order */
+    public function hasPlacedOrder(): bool
+    {
+        return $this->clientOrders()->whereNot('status', OrderStatus::FAILED)->exists();
     }
 
     public function vendorOrders()

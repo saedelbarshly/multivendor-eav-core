@@ -2,21 +2,18 @@
 
 namespace App\Strategy\Payment;
 
+use App\Models\Payment;
+
+/** A simulation that accepts every payment until a gateway is added */
 class OnlinePayment implements IPaymentStrategy
 {
-    public function preCheckPayment(IPayable $payable): bool
+    public function start(Payment $payment): PaymentResult
     {
-        return true; // Always ready for simulation
+        return PaymentResult::paid();
     }
 
-    public function processPayment(IPayable $payable): void
+    public function collect(Payment $payment): void
     {
-        $paymentSuccess = true;
-
-        if ($paymentSuccess) {
-            $payable->onPaymentSuccess();
-        } else {
-            throw new \Exception('Simulated card failure');
-        }
+        // The gateway holds the money
     }
 }

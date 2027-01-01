@@ -57,6 +57,8 @@ class WalletService
     public function deposit(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
     {
         return DB::transaction(function () use ($amount, $type, $status, $reference, $modelable, $note) {
+            $this->lockWallet();
+
             $balanceBefore = $this->getBalance();
             $balanceAfter = $balanceBefore + $amount;
 
@@ -83,36 +85,34 @@ class WalletService
     public function withdrawal(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
     {
         return DB::transaction(function () use ($amount, $type, $status, $reference, $modelable, $note) {
+            $this->lockWallet();
+
             if ($this->getAvailableBalance() < $amount) {
                 throw new \Exception(__('Insufficient balance for withdrawal.'));
             }
 
-            $balanceBefore = $this->getBalance();
-            $balanceAfter = $balanceBefore - $amount;
+            return $this->take($amount, $type, $status, $reference, $modelable, $note);
+        });
+    }
 
-            $transaction = $this->wallet->transactions()->create([
-                'user_id'        => $this->user->id,
-                'modelable_type' => $modelable ? get_class($modelable) : null,
-                'modelable_id'   => $modelable ? $modelable->id : null,
-                'balance_before' => $balanceBefore,
-                'balance_after'  => $balanceAfter,
-                'amount'         => $amount,
-                'type'           => $type,
-                'status'         => $status,
-                'reference'      => $reference,
-                'note'           => $note,
-            ]);
+    /**
+     * Take an amount that the user already owes. Unlike a withdrawal it is
+     * never refused, so the balance can go below zero until the next deposit.
+     */
+    public function charge(float $amount, WalletTransactionType $type, ?Model $modelable = null, ?string $note = null)
+    {
+        return DB::transaction(function () use ($amount, $type, $modelable, $note) {
+            $this->lockWallet();
 
-            $this->wallet->update(['balance' => $balanceAfter]);
-            $this->wallet->refresh();
-
-            return $transaction;
+            return $this->take($amount, $type, modelable: $modelable, note: $note);
         });
     }
 
     public function hold(float $amount)
     {
         return DB::transaction(function () use ($amount) {
+            $this->lockWallet();
+
             if ($this->getAvailableBalance() < $amount) {
                 throw new \Exception(__('Insufficient balance to hold.'));
             }
@@ -127,6 +127,8 @@ class WalletService
     public function release(float $amount)
     {
         return DB::transaction(function () use ($amount) {
+            $this->lockWallet();
+
             if ($this->getHoldBalance() < $amount) {
                 throw new \Exception(__('Insufficient hold balance to release.'));
             }
@@ -136,5 +138,40 @@ class WalletService
 
             return $this->wallet;
         });
+    }
+
+    /** Write the transaction and lower the balance of a locked wallet */
+    private function take(float $amount, WalletTransactionType $type, ?string $status = 'completed', ?string $reference = null, ?Model $modelable = null, ?string $note = null)
+    {
+        $balanceBefore = $this->getBalance();
+        $balanceAfter = $balanceBefore - $amount;
+
+        $transaction = $this->wallet->transactions()->create([
+            'user_id'        => $this->user->id,
+            'modelable_type' => $modelable ? get_class($modelable) : null,
+            'modelable_id'   => $modelable ? $modelable->id : null,
+            'balance_before' => $balanceBefore,
+            'balance_after'  => $balanceAfter,
+            'amount'         => $amount,
+            'type'           => $type,
+            'status'         => $status,
+            'reference'      => $reference,
+            'note'           => $note,
+        ]);
+
+        $this->wallet->update(['balance' => $balanceAfter]);
+        $this->wallet->refresh();
+
+        return $transaction;
+    }
+
+    /**
+     * Read the wallet again and keep other requests waiting until the
+     * transaction ends. Every change starts here, because the balance may have
+     * changed since this service was created.
+     */
+    private function lockWallet(): void
+    {
+        $this->wallet = Wallet::query()->lockForUpdate()->findOrFail($this->wallet->id);
     }
 }

@@ -3,14 +3,16 @@
 namespace App\Models;
 
 use App\Enums\ClientCreditStatus;
-use App\Events\CreditPaidEvent;
+use App\Enums\OrderStatus;
 use App\Filter\ClientCreditFilter;
-use App\Strategy\Payment\IPayable;
+use App\Services\General\DeferredPaymentService;
+use App\Strategy\Payment\Payable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class ClientCredit extends Model implements IPayable
+class ClientCredit extends Model implements Payable
 {
     use HasFactory;
 
@@ -123,6 +125,27 @@ class ClientCredit extends Model implements IPayable
     }
 
     /**
+     * The credit can be used until the end of its last day
+     */
+    public function isPastExpiry(): bool
+    {
+        return $this->expires_at && $this->expires_at->lt(today());
+    }
+
+    /**
+     * A vendor gives one credit at a time. The next one waits until this one
+     * expires and nothing is owed on it.
+     */
+    public function scopeOpen($query)
+    {
+        return $query->whereNot('status', ClientCreditStatus::PAID)
+            ->where(fn ($query) => $query
+                ->where('used_credit', '>', 0)
+                ->orWhereNull('expires_at')
+                ->orWhereDate('expires_at', '>=', today()));
+    }
+
+    /**
      * Get available credit
      */
     public function getAvailableCreditAttribute(): float
@@ -166,33 +189,49 @@ class ClientCredit extends Model implements IPayable
         $this->save();
     }
 
-    // IPayable interface implementation
-    public function getPayableAmount(): float
+    /**
+     * Get the orders and reversals on this credit
+     */
+    public function transactions(): HasMany
     {
-        return (float) $this->used_credit;
+        return $this->hasMany(CreditTransaction::class);
     }
 
-    public function getUser(): User
+    /**
+     * The owed orders that are completed. The others can still be cancelled,
+     * so the client does not repay them yet.
+     */
+    public function repayableTransactions(): HasMany
+    {
+        return $this->transactions()->owed()->whereExists(
+            Order::query()
+                ->whereColumn('order_group_id', 'credit_transactions.transactionable_id')
+                ->where('vendor_id', $this->vendor_id)
+                ->where('status', OrderStatus::COMPLETED)
+        );
+    }
+
+    public function payableAmount(): float
+    {
+        return round((float) $this->repayableTransactions()->sum('amount'), 2);
+    }
+
+    public function payer(): User
     {
         return $this->client;
     }
 
-    public function onPaymentSuccess(): void
+    public function onPaid(Payment $payment): void
     {
-        $this->update([
-            'status' => ClientCreditStatus::PAID,
-            'paid_at' => now(),
-        ]);
-
-        // Fire event to add amount to vendor wallet
-        event(new CreditPaidEvent($this));
+        app(DeferredPaymentService::class)->settle($this, $payment);
     }
 
-    public function onPaymentFailure(string $reason): void
+    public function onPaymentFailed(Payment $payment, string $reason): void
     {
         // Log the failure or handle it as needed
         \Log::error('Credit payment failed', [
             'client_credit_id' => $this->id,
+            'payment_id' => $payment->id,
             'reason' => $reason,
         ]);
     }

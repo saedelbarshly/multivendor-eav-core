@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\App\Driver\Auth\AuthController;
+use App\Http\Controllers\Api\App\Driver\Cash\CashController;
 use App\Http\Controllers\Api\App\Driver\Chat\ChatController;
 use App\Http\Controllers\Api\App\Driver\Order\OrderController;
 use App\Http\Controllers\Api\App\Driver\Order\ReturnController;
@@ -70,6 +71,8 @@ Route::middleware(['set_locale', 'user_type', 'agent-token'])->group(function ()
         Route::controller(WalletController::class)->prefix('wallet')->group(function () {
             Route::get('', 'index');
         });
+
+        Route::get('cash', [CashController::class, 'index'])->name('cash.index');
 
         Route::controller(WithdrawalController::class)->prefix('withdrawals')->group(function () {
             Route::get('', 'index')->name('withdrawals.index');

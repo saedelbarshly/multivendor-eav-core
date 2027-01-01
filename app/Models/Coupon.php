@@ -97,9 +97,7 @@ class Coupon extends Model implements TranslatableContract
 
         // Check first order restriction
         if ($this->is_first_order) {
-            $hasCompletedOrder = $user->clientOrders()->exists();
-            
-            if ($hasCompletedOrder) {
+            if ($user->hasPlacedOrder()) {
                 return false;
             }
         }
@@ -253,6 +251,17 @@ class Coupon extends Model implements TranslatableContract
             'created_at' => now(),
             'updated_at' => now(),
         ]));
+    }
+
+    /**
+     * Make the coupon of a failed order usable again
+     */
+    public static function release(Model $modelable): void
+    {
+        DB::table('coupon_users')
+            ->where('modelable_type', $modelable::class)
+            ->where('modelable_id', $modelable->id)
+            ->delete();
     }
 
     /**

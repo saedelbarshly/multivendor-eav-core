@@ -46,6 +46,8 @@ class WithdrawalService
     public function approve(WithdrawalRequest $request, User $admin, ?string $note = null): WithdrawalRequest
     {
         return DB::transaction(function () use ($request, $admin, $note) {
+            $request = $this->lock($request);
+
             if (!$request->isPending()) {
                 throw new \Exception(__('Only pending withdrawal requests can be approved.'));
             }
@@ -80,6 +82,8 @@ class WithdrawalService
     public function reject(WithdrawalRequest $request, User $admin, string $note): WithdrawalRequest
     {
         return DB::transaction(function () use ($request, $admin, $note) {
+            $request = $this->lock($request);
+
             if (!$request->isPending()) {
                 throw new \Exception(__('Only pending withdrawal requests can be rejected.'));
             }
@@ -124,5 +128,14 @@ class WithdrawalService
         }
 
         return $query->findOrFail($id);
+    }
+
+    /**
+     * Read the request again and keep a second answer waiting, so the same
+     * request cannot be approved or rejected twice.
+     */
+    private function lock(WithdrawalRequest $request): WithdrawalRequest
+    {
+        return WithdrawalRequest::query()->lockForUpdate()->findOrFail($request->id);
     }
 }

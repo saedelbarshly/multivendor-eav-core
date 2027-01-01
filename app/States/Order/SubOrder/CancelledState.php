@@ -3,9 +3,10 @@
 namespace App\States\Order\SubOrder;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
 use App\Models\Order;
-use App\Enums\WalletTransactionType;
-use App\Services\General\WalletService;
+use App\Services\General\DeferredPaymentService;
+use App\Services\General\PaymentService;
 use App\Notifications\GeneralNotification;
 use App\Services\General\NotificationMessages;
 use App\States\Order\SubOrder\Contracts\OrderState;
@@ -17,7 +18,6 @@ class CancelledState extends OrderState
         $supervisors    = supervisors();
         $client         = $this->client();
         $payment        = $this->payment();
-        $walletService  = WalletService::make($client);
         if ($this->order->orderGroup->status != OrderStatus::CANCELLED) {
             if ($payment) {
                 $payment->update([
@@ -29,18 +29,16 @@ class CancelledState extends OrderState
                     'vendor_payout'     => $payment->vendor_payout - $this->order->vendor_payout,
                     'discount'          => $payment->discount - $this->order->discount,
                     'shipping_cost'     => $payment->shipping_cost - $this->order->shipping_cost,
-                    'refund_amount'     => $payment->refund_amount + $this->order->total,
                 ]);
-            }
 
-            $walletService = WalletService::make($client);
-            $walletService->deposit(
-                amount: $this->order->total,
-                type: WalletTransactionType::REFUND,
-                status: 'completed',
-                reference: null,
-                modelable: $this->order
-            );
+                // The client of a deferred order paid only its shipping
+                $isDeferred = $payment->payment_method === PaymentMethod::DEFERRED;
+                app(PaymentService::class)->refund($payment, $isDeferred ? $this->order->shipping_cost : $this->order->total, $this->order);
+
+                if ($isDeferred) {
+                    app(DeferredPaymentService::class)->reverseDeferredPayment($this->order->orderGroup, $this->order->vendor_id);
+                }
+            }
 
             notifySafely($supervisors, new GeneralNotification(NotificationMessages::adminCancelSubOrder($this->order)));
         } else {

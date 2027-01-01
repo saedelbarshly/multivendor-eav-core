@@ -401,7 +401,8 @@ if (!function_exists('distance')) {
 
         $theta = $startLng - $endLng;
         $dist = sin(deg2rad($startLat)) * sin(deg2rad($endLat)) + cos(deg2rad($startLat)) * cos(deg2rad($endLat)) * cos(deg2rad($theta));
-        $dist = acos($dist);
+        // Rounding can give a little more than 1 for two equal points
+        $dist = acos(max(-1, min(1, $dist)));
         $dist = rad2deg($dist);
         $miles = $dist * 60 * 1.1515;
         $unit = strtoupper($unit);

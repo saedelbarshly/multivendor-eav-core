@@ -12,6 +12,7 @@ enum WalletTransactionType: string
     case MANUAL = 'manual';
     case SCHEDULED = 'scheduled';
     case CREDIT_PAYMENT = 'credit_payment';
+    case CASH_SETTLEMENT = 'cash_settlement'; // the vendor took the client's cash
 
     public static function values(): array
     {

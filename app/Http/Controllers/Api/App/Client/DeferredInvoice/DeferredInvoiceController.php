@@ -12,12 +12,12 @@ use App\Http\Resources\Api\App\DeferredInvoice\CreditResource;
 use App\Http\Resources\Api\App\DeferredInvoice\DeferredInvoiceResource;
 use App\Models\ClientCredit;
 use App\Models\DeferredInvoice;
-use App\Models\Payment;
 use App\Notifications\GeneralNotification;
+use App\Services\General\DeferredPaymentService;
 use App\Services\General\NotificationMessages;
-use App\Context\Payment\PaymentFactory;
+use App\Services\General\PaymentService;
 use App\Enums\ClientCreditStatus;
-use App\Enums\PaymentStatus;
+use App\Enums\PaymentMethod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -133,7 +133,7 @@ class DeferredInvoiceController extends Controller
      */
     public function credits(ClientCreditFilter $filter, $id)
     {
-        $invoice = DeferredInvoice::findOrFail($id);
+        $invoice = DeferredInvoice::where('user_id', Auth::id())->findOrFail($id);
 
         $credits = ClientCredit::where('deferred_invoice_id', $invoice->id)
             ->with('vendor')
@@ -146,68 +146,45 @@ class DeferredInvoiceController extends Controller
     }
 
     /**
-     * Pay a client credit online
+     * Repay the completed orders on a credit
      */
-    public function payCredit(PayCreditRequest $request, int $creditId): JsonResponse
+    public function payCredit(PayCreditRequest $request, DeferredPaymentService $deferred, PaymentService $payments, int $creditId): JsonResponse
     {
         try {
-            DB::beginTransaction();
-
-            $user = Auth::user();
-
-            // Find the credit, locked so two requests cannot pay it at the same time
-            $credit = ClientCredit::with(['client', 'vendor', 'deferredInvoice'])
-                ->lockForUpdate()
-                ->findOrFail($creditId);
+            $credit = ClientCredit::findOrFail($creditId);
 
             // Verify the credit belongs to the authenticated user
-            if ($credit->client_id !== $user->id) {
-                DB::rollBack();
+            if ($credit->client_id !== Auth::id()) {
                 return json(null, __('Unauthorized access to this credit'), 'fail', 403);
             }
 
-            // Check if credit is already paid
             if ($credit->status === ClientCreditStatus::PAID) {
-                DB::rollBack();
                 return json(null, __('This credit has already been paid'), 'fail', 400);
             }
 
             // Check if credit has used amount to pay
             if ($credit->used_credit <= 0) {
-                DB::rollBack();
                 return json(null, __('No amount to pay for this credit'), 'fail', 400);
             }
 
-            // Create payment record
-            $payment = Payment::create([
-                'user_id' => $user->id,
-                'deferred_invoice_id' => $credit->deferred_invoice_id,
-                'payable_type' => ClientCredit::class,
-                'payable_id' => $credit->id,
-                'payment_method' => $request->payment_method,
-                'payment_status' => PaymentStatus::NOT_PAID,
-                'total' => $credit->used_credit,
-                'paid_amount' => $credit->used_credit,
-            ]);
-
-            // Paying the payment record marks it as paid, and then the credit
-            $paymentContext = PaymentFactory::make($request->payment_method);
-            $paymentResult = $paymentContext->pay($payment);
-
-            if (!$paymentResult) {
-                DB::rollBack();
-                return json(null, __('Payment processing failed'), 'fail', 400);
+            if ($credit->payableAmount() <= 0) {
+                return json(null, __('You can repay an order after it is completed.'), 'fail', 400);
             }
 
-            DB::commit();
+            // Two requests at the same moment both get here. The second payment
+            // fails when it is confirmed, because the orders are already repaid.
+            $payment = $deferred->createRepayment($credit, PaymentMethod::from($request->payment_method));
+            $result = $payments->start($payment);
+
+            if ($result->isFailed()) {
+                return json(null, $result->reason, 'fail', 400);
+            }
 
             return json([
                 'payment' => $payment->fresh(),
                 'credit' => CreditResource::make($credit->fresh()),
             ], __('Credit payment initiated successfully'));
-
         } catch (\Exception $exception) {
-            DB::rollBack();
             return json(null, __('Failed to process credit payment') . ': ' . $exception->getMessage(), 'fail', 500);
         }
     }

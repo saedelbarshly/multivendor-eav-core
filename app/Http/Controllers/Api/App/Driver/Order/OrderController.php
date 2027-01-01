@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\App\Driver\Order;
 
 use App\Enums\DeliveryMethod;
+use App\Enums\PaymentMethod;
 use App\Models\User;
 use App\Models\Order;
 use App\Enums\OrderStatus;
@@ -10,7 +11,9 @@ use App\Models\OrderGroup;
 use App\Filter\OrderGroupFilter;
 use Illuminate\Support\Facades\DB;
 use App\Http\Controllers\Controller;
+use App\Services\General\DriverCashService;
 use App\Services\General\OrderService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use App\Http\Requests\Api\App\Order\CancelOrderRequest;
 use App\Http\Requests\Api\App\Order\CreateOrderRequest;
 use App\Http\Requests\Api\App\Order\RateingOrderRequest;
@@ -106,11 +109,19 @@ class OrderController extends Controller
         return json(OrderResource::make($order), trans('Order retrieved successfully'));
     }
 
-    public function update($id)
+    public function update(DriverCashService $cash, $id)
     {
-        $orderGroup = OrderGroup::findOrFail($id);
         DB::beginTransaction();
         try {
+            $orderGroup = $this->lockOwnOrNewOrder($id);
+
+            if ($orderGroup->status === OrderStatus::PENDING
+                && $orderGroup->payment?->payment_method === PaymentMethod::COD
+                && $cash->hasReachedLimit($this->user)) {
+                DB::rollBack();
+                return json(null, trans('Hand over the cash you hold before you accept a new cash order.'), 'error', 400);
+            }
+
             $canMove = match ($orderGroup->status) {
                 OrderStatus::PENDING         => $orderGroup->accept($this->user->id),
                 OrderStatus::ACCEPTED        => $orderGroup->process(),
@@ -126,6 +137,9 @@ class OrderController extends Controller
 
             DB::commit();
             return json(new SimpleOrderResource($orderGroup), trans('Order moved to :state successfully', ['state' => $orderGroup->status->getLabel()]), 'success', 200);
+        } catch (ModelNotFoundException $e) {
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             log_activity('error', [
@@ -136,9 +150,23 @@ class OrderController extends Controller
         }
     }
 
+    /**
+     * An order of this driver, or a new one that no driver has taken. Locked,
+     * so two drivers cannot take it and it cannot be closed twice.
+     */
+    private function lockOwnOrNewOrder($id): OrderGroup
+    {
+        return OrderGroup::query()
+            ->where(fn ($query) => $query
+                ->where('driver_id', $this->user->id)
+                ->orWhere(fn ($query) => $query->whereNull('driver_id')->where('status', OrderStatus::PENDING)))
+            ->lockForUpdate()
+            ->findOrFail($id);
+    }
+
     public function cancel(CancelOrderRequest $request, int $id)
     {
-        $order = Order::where('id', $id)->firstOrFail();
+        $order = Order::whereRelation('orderGroup', 'driver_id', $this->user->id)->findOrFail($id);
         DB::beginTransaction();
         try {
             $reason = $request->validated('reason');

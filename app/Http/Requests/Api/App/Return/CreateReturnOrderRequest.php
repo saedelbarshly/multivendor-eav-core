@@ -37,7 +37,7 @@ class CreateReturnOrderRequest extends ApiMasterRequest
             'mode'              => ['required', Rule::in(ReturnMode::values())],
             'order_item_id'     => ['required', Rule::exists('order_items', 'id')],
             'reason'            => ['required', 'string'],
-            'quantity'          => ['sometimes', 'integer'],
+            'quantity'          => ['sometimes', 'integer', 'min:1'],
             'return_images'     => ['sometimes', 'array'],
             'return_images.*'   => ['string','exists:media,id'],
 
@@ -74,9 +74,18 @@ class CreateReturnOrderRequest extends ApiMasterRequest
             if ($orderItem) {
                 $product = $orderItem->product;
 
-                if (!$orderItem->order->orderGroup->can_cancel_or_return) {
-                    $validator->errors()->add('order_item_id', __('This order cannot be returned because a coupon was used'));
+                if ($orderItem->order->orderGroup->client_id !== auth('api')->id()) {
+                    $validator->errors()->add('order_item_id', __('Order item not found'));
                     return;
+                }
+
+                if (!$orderItem->order->orderGroup->can_cancel) {
+                    $validator->errors()->add('order_item_id', __('This order cannot be returned because a coupon or deferred payment was used'));
+                    return;
+                }
+
+                if ($this->integer('quantity', $orderItem->quantity) > $orderItem->returnableQuantity()) {
+                    $validator->errors()->add('quantity', __('The quantity is more than what is left to return.'));
                 }
 
                 if ($type == ReturnType::RETURN->value && !$product->is_returnable) {

@@ -3,35 +3,26 @@
 namespace App\Strategy\Payment;
 
 use App\Enums\WalletTransactionType;
-use App\Strategy\Payment\IPayable;
-use Illuminate\Support\Facades\DB;
+use App\Models\Payment;
 use App\Services\General\WalletService;
 
 class WalletPayment implements IPaymentStrategy
 {
-    public function preCheckPayment(IPayable $payable): bool
+    public function start(Payment $payment): PaymentResult
     {
-        $balance = $payable->getUser()->wallet->balance;
-        return $balance >= $payable->getPayableAmount();
+        $available = WalletService::make($payment->user)->getAvailableBalance();
+
+        return $available >= $payment->amountDue()
+            ? PaymentResult::paid()
+            : PaymentResult::failed(trans('Insufficient wallet balance.'));
     }
 
-
-    public function processPayment(IPayable $payable): void
+    public function collect(Payment $payment): void
     {
-        $user = $payable->getUser();
-        $amount = $payable->getPayableAmount();
-
-        DB::transaction(function () use ($user, $amount, $payable) {
-            $walletService = new WalletService($user);
-            $walletService->withdrawal(
-                amount: $amount,
-                type: WalletTransactionType::WITHDRAWAL,
-                status: 'completed',
-                reference: null,
-                modelable: $payable instanceof \Illuminate\Database\Eloquent\Model ? $payable : null
-            );
-
-            $payable->onPaymentSuccess();
-        });
+        WalletService::make($payment->user)->withdrawal(
+            amount: $payment->amountDue(),
+            type: WalletTransactionType::WITHDRAWAL,
+            modelable: $payment,
+        );
     }
 }
