@@ -82,7 +82,7 @@ class PaymentController extends Controller
         $lineData   = [];
 
         for ($i = 11; $i >= 0; $i--) {
-            $month = now()->subMonths($i);
+            $month = now()->subMonthsNoOverflow($i);
 
             $lineLabels[] = $month->format('M Y');
 
